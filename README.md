@@ -37,12 +37,17 @@ it normally or rely on `imageio-ffmpeg`, which ships a binary.
 
 ## The quality gate
 
-Before anything musical happens, cells are filtered by the **excess kurtosis**
-of their dF/F trace — the standard sparseness measure, and the cheapest honest
+Before anything musical happens, cells are filtered by the **kurtosis** of
+their dF/F trace — the standard sparseness measure, and the cheapest honest
 proxy for whether a cell is worth listening to. A cell with clear, isolated
 transients on a quiet baseline is strongly leptokurtic; a flat or
 noise-dominated ROI is not. The threshold defaults to **10** and is a slider in
 the GUI (`--min-kurtosis` on the CLI); **0 turns the gate off**.
+
+This is the **raw (Pearson) kurtosis**, `m4/m2²`, where a Gaussian scores 3 —
+the same convention MATLAB's `kurtosis()` uses, so a threshold you already
+trust from another pipeline means the same thing here. Pass `--excess-kurtosis`
+(or `kurtosis_excess=True`) for the scipy convention, which is 3 lower.
 
 The gate runs *before* role assignment, so drums and chord groups only ever
 form among cells that passed, and excluded cells stay out of the bulk
@@ -258,7 +263,7 @@ are thresholded from dF/F.
 ## Tests
 
 ```bash
-python tests/test_pipeline.py                    # 95 checks
+python tests/test_pipeline.py                    # 96 checks
 xvfb-run -a python tests/test_gui.py             # 41 checks, drives the real GUI
 ```
 

@@ -150,9 +150,10 @@ class App(tk.Tk):
         self.s_kurt = SliderRow(f, 'min kurtosis', 0.0, 60.0, 10.0,
                                 resolution=0.5)
         self.s_kurt.pack(**pad)
-        tk.Label(f, text='Excess kurtosis of dF/F (Gaussian = 0). Cells below '
-                         'this are dropped before roles are assigned — set 0 '
-                         'to keep everything.',
+        tk.Label(f, text='Kurtosis of dF/F, raw (Gaussian = 3), same as '
+                         "MATLAB's kurtosis(). Cells below this are dropped "
+                         'before roles are assigned — set 0 to keep '
+                         'everything.',
                  bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
                  justify='left', wraplength=326).pack(**pad)
         prow = tk.Frame(f, bg=PANEL_BG)

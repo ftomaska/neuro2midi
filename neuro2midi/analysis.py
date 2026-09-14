@@ -71,7 +71,7 @@ class CellInfo:
     centroid: tuple = (0.0, 0.0)
 
     baseline: float = 0.0      # 30th-percentile F
-    kurtosis: float = 0.0      # excess kurtosis of dF/F — trace sparseness
+    kurtosis: float = 0.0      # kurtosis of dF/F (Pearson: Gaussian = 3)
     excluded: bool = False     # failed the kurtosis gate; stays out of bulk ops
     pitch_float: float = 60.0  # continuous pitch before snapping
     pitch: int = 60            # final MIDI pitch
@@ -139,7 +139,7 @@ class AnalysisResult:
 
 # ── Baseline → pitch ─────────────────────────────────────────────────────────
 
-def compute_kurtosis(traces: np.ndarray, fisher: bool = True) -> np.ndarray:
+def compute_kurtosis(traces: np.ndarray, fisher: bool = False) -> np.ndarray:
     """
     Per-cell kurtosis — the sparseness/"spikiness" of each trace.
 
@@ -147,8 +147,10 @@ def compute_kurtosis(traces: np.ndarray, fisher: bool = True) -> np.ndarray:
     is strongly leptokurtic; a flat or noise-dominated ROI is not. It is the
     cheapest honest proxy for whether a cell is worth listening to.
 
-    fisher=True returns EXCESS kurtosis (a Gaussian scores 0, which is the
-    scipy default); fisher=False returns the Pearson definition, 3 higher.
+    Default is the RAW (Pearson) definition, m4/m2², where a Gaussian scores 3
+    — the same convention MATLAB's kurtosis() uses, so thresholds carry over
+    from an existing pipeline unchanged. fisher=True subtracts 3 to give the
+    excess kurtosis scipy returns by default.
     """
     x = np.asarray(traces, dtype=np.float64)
     if x.ndim == 1:
@@ -474,7 +476,7 @@ def analyse(rec, *,
             scale: str = 'chromatic', root: str = 'C',
             spks_threshold: float = 0.15,
             min_kurtosis: float = 10.0,
-            kurtosis_fisher: bool = True,
+            kurtosis_excess: bool = False,
             drum_method: str = 'spectral',       # 'spectral' | 'interval'
             drum_min_periodicity: float = 0.55,
             drum_min_prominence: float = 3.0,
@@ -526,9 +528,9 @@ def analyse(rec, *,
     # Applied BEFORE any role assignment, so drums and chord groups are only
     # ever formed among cells whose traces are actually worth listening to.
     if rec.F is not None:
-        kurt = compute_kurtosis(_dff(rec.F, baseline_pct), kurtosis_fisher)
+        kurt = compute_kurtosis(_dff(rec.F, baseline_pct), kurtosis_excess)
     elif rec.spks is not None:
-        kurt = compute_kurtosis(rec.spks, kurtosis_fisher)
+        kurt = compute_kurtosis(rec.spks, kurtosis_excess)
     else:
         kurt = np.full(n, np.inf)   # nothing to judge on — let everything past
 
@@ -562,9 +564,11 @@ def analyse(rec, *,
 
     if np.isfinite(kurt).all() and n:
         n_pass = sum(1 for c in cells if not c.excluded)
+        unit = 'excess kurtosis' if kurtosis_excess else 'kurtosis'
         log(f'kurtosis gate: {n_pass}/{n} cells pass '
-            + (f'(excess kurtosis >= {min_kurtosis:g})' if min_kurtosis > 0
-               else '(gate off)'))
+            + (f'({unit} >= {min_kurtosis:g}'
+               + ('' if kurtosis_excess else ', Gaussian = 3') + ')'
+               if min_kurtosis > 0 else '(gate off)'))
         # always report the spread — it is the only way to pick a sane
         # threshold for a given recording
         qs = np.percentile(kurt, [5, 50, 95])

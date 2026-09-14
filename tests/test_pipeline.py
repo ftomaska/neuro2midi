@@ -164,17 +164,24 @@ def main():
     print('\nKURTOSIS GATE')
     kurt = an.compute_kurtosis(an._dff(rec.F, 30.0))
     check('sparse high-contrast cells score high',
-          all(kurt[c] > 15 for c in SPARSE),
+          all(kurt[c] > 20 for c in SPARSE),
           ', '.join(f'cell {c}: {kurt[c]:.1f}' for c in SPARSE))
-    check('noise-only cells score near zero',
-          all(abs(kurt[c]) < 2 for c in NOISY),
+    check('noise-only cells score at the Gaussian value',
+          all(abs(kurt[c] - 3.0) < 0.5 for c in NOISY),
           ', '.join(f'cell {c}: {kurt[c]:.1f}' for c in NOISY))
-    check('a Gaussian scores ~0 (excess convention)',
+    check('a Gaussian scores ~3 (raw Pearson convention, as in MATLAB)',
           abs(float(an.compute_kurtosis(
-              np.random.default_rng(1).normal(size=(1, 20000)))[0])) < 0.2)
-    check('Pearson convention is exactly 3 higher',
-          np.allclose(an.compute_kurtosis(rec.F, fisher=False),
-                      an.compute_kurtosis(rec.F, fisher=True) + 3.0))
+              np.random.default_rng(1).normal(size=(1, 50000)))[0]) - 3.0)
+          < 0.15,
+          f'{an.compute_kurtosis(np.random.default_rng(1).normal(size=(1, 50000)))[0]:.3f}')
+    check('excess convention is exactly 3 lower',
+          np.allclose(an.compute_kurtosis(rec.F, fisher=True),
+                      an.compute_kurtosis(rec.F, fisher=False) - 3.0))
+    check('the gate uses the raw convention by default',
+          np.allclose(
+              [c.kurtosis for c in an.analyse(rec, min_kurtosis=0,
+                                              log=lambda m: None).cells],
+              kurt))
 
     gated = an.analyse(rec, min_kurtosis=10.0, log=lambda m: None)
     passed = {c.index for c in gated.cells if not c.excluded}
