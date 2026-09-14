@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.egg-info/
+
+# Output files — don't commit recordings
+*.mp4
+*.avi
+*.wav
+*.aif
+*.aiff
+
+# Data files — don't commit imaging data
+*.mat
+*.npy
+*.tif
+*.tiff
+*.h5
+
+# Generated exports — the examples/ ones are committed deliberately
+/*.mid
+/*.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/

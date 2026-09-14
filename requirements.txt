@@ -1,0 +1,9 @@
+numpy>=1.21
+scipy>=1.7
+Pillow>=9.0
+
+# Optional, but recommended:
+#   imageio-ffmpeg>=0.4.7   bundles an ffmpeg binary for the video-sync step
+#                           (skip it if ffmpeg is already on your PATH)
+#   h5py>=3.0               MCMC spike times stored in MATLAB v7.3 .mat files
+#   mido>=1.2               only needed to run the test suite

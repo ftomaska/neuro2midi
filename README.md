@@ -1,0 +1,202 @@
+# neuro2midi
+
+Turn suite2p calcium imaging into an Ableton project, then lay the result back
+over the imaging video.
+
+A companion to [roi-blink-overlay](https://github.com/ftomaska/roi-blink-overlay):
+the same `ops.npy` / `stat.npy` / `iscell.npy` / `spks.npy` that drive the
+blinking ROI movie are read here, mapped onto drums, chords and melody,
+and written out as a Standard MIDI File. When the bounce comes back from
+Ableton, the last panel muxes it onto the video.
+
+```
+suite2p ──▶ analyse ──▶ pick cells ──▶ .mid ──▶ Ableton ──▶ bounce ──▶ synced .mp4
+```
+
+![neuro2midi](gui_screenshot.png)
+
+*Running on the synthetic test recording: drum cells orange, the chord group
+blue, melodic cells shaded by pitch, with the piano roll previewing exactly
+what will be exported.*
+
+## Install
+
+```bash
+pip install -r requirements.txt
+python -m neuro2midi
+```
+
+Put the `neuro2midi/` folder next to `roi_blink_overlay.py` (or anywhere on
+your `PYTHONPATH`) and it will reuse that file's loaders directly — the same
+`.mat` and object-array spike-time handling, so MCMC output that works in the
+blink tool works here. If it is not importable, equivalent loaders built in
+are used instead, so the tool also runs standalone.
+
+ffmpeg is needed only for the video-sync step. Either install it normally or
+`pip install imageio-ffmpeg`, which ships a binary.
+
+## How cells become music
+
+### Drums — cells with a steady cycle
+
+Every cell's event train is scored for rhythm two ways: how regular its
+inter-event intervals are, and how strong the autocorrelation peak is near that
+interval. Cells that clear the periodicity threshold become percussion.
+
+Their cycle period is converted to a tempo and octave-folded into a musical
+window (70–160 BPM by default), so a cell firing every 2 seconds and one firing
+every 0.5 seconds both read as 120 BPM. Those folded tempi vote — weighted by
+how convincing each cell's rhythm is — and the winner is proposed as the project
+tempo. The slowest-cycling drum cell gets the kick, the fastest gets the hats,
+with snare and toms in between.
+
+### Chords — cells that fire together
+
+Among the remaining cells, pairwise correlations are computed on the smoothed
+activity and clustered greedily: the strongest remaining pair seeds a group,
+then any cell whose *mean* correlation to the whole group clears the threshold
+joins it. That keeps chords tight instead of letting one hub cell drag in
+everything it brushes against.
+
+Each group fires as a chord built from its own members' pitches. Correlated
+cells often sit at similar baseline F, which would collapse the chord to a
+unison — so colliding voices are lifted to the next pitch the scale allows,
+preserving the baseline-derived ordering.
+
+### Melody — pitch from baseline fluorescence
+
+Each cell's baseline is the **30th percentile** of its own F trace. Across
+cells, the **10th to 90th percentile** of that baseline distribution is
+stretched across **4 continuous octaves** centred on middle C; cells outside
+that window clip to the extremes rather than running off the keyboard.
+Optionally the result snaps to a scale — major, minor, harmonic minor, the
+modes, major/minor pentatonic, blues, whole tone — or stays chromatic.
+
+Every one of these numbers is a control in the GUI. Nothing here is baked in.
+
+## Timing
+
+Two modes, switchable per export:
+
+- **Quantised** snaps notes to a grid (1/4 down to 1/32, with triplets), with a
+  *strength* control for partial quantisation and a *swing* control that pushes
+  every second grid step toward a triplet feel.
+- **Real time** follows the recording clock exactly, so the raw temporal
+  structure of the activity survives intact.
+
+### The playback-speed factor
+
+This is the one setting that matters for sync. The blink-overlay tool renders
+video at `fps × playback_speed` (default 2×). Set the same factor here and the
+MIDI is compressed by the same amount, so music and movie run on one clock.
+
+The alignment contract is:
+
+> **MIDI beat 0 == recording time 0.**
+
+Notes are written at their absolute position in the recording, divided by the
+speed factor. A bounce that starts at bar 1 with no count-in lines up at offset
+zero — no nudging required.
+
+## Exporting to Ableton
+
+Choose how tracks are split:
+
+| mode | result |
+|---|---|
+| `grouped` | three tracks: Drums, Chords, Melody |
+| `per_group` | Drums, one track per chord group, Melody *(default)* |
+| `per_cell` | one track per cell — maximum freedom, one instrument each |
+
+Drums always land on MIDI channel 10 so Ableton's Drum Rack maps them without
+help. In Ableton: **File ▸ Import MIDI File**, set the project to the tempo the
+export reports, and start at bar 1.
+
+Notes that quantisation collapses onto the same pitch and tick are merged
+rather than double-triggered, and any note still sounding when its own pitch
+retriggers is clipped — so nothing arrives stuck or overlapping.
+
+Every export writes a `.json` sidecar next to the `.mid` recording the tempo,
+grid, speed factor, expected audio length and the full cell→note map. The sync
+step reads it to check your bounce before muxing.
+
+## Syncing the bounce to video
+
+Point panel 8 at the imaging video and the Ableton bounce.
+
+**Check** compares the bounce against what the export predicted and warns if
+the durations disagree — almost always a sign the Ableton project is at the
+wrong tempo, or was exported from somewhere other than bar 1.
+
+**Mux** writes the final MP4. The video stream is copied, not re-encoded, so it
+is fast and lossless. Options: an offset in seconds (positive delays the audio,
+negative trims its head), gain, a fade-out, whether the result follows the
+video length / the audio length / whichever is shorter, and an optional
+time-stretch that forces the bounce to the video's exact duration.
+
+## Selecting cells
+
+Click any cell on the mean image to select it; its baseline, event count,
+detected period, folded tempo and assigned note appear on the right, with its
+activity trace underneath. The four buttons above reassign its role.
+
+For bulk work: **all / none / invert / reset**, plus **keep busiest N**, which
+silences everything except the N cells with the most events. A real recording
+with 300 cells will otherwise produce an unlistenable wall of notes — start
+with 10–20 and add from there.
+
+The piano roll under the image previews exactly what will be exported, and
+updates as you change grid, swing, tempo or roles.
+
+## Command line
+
+The GUI is optional. Everything is scriptable:
+
+```bash
+python -m neuro2midi --cli /path/to/suite2p/plane0 -o session.mid \
+    --scale "minor pentatonic" --root A --speed 2 --grid 1/16
+
+python -m neuro2midi --cli --mux --video blink.mp4 --audio bounce.wav \
+    --midi session.mid -o synced.mp4
+```
+
+`--help` lists every parameter. Or use it as a library:
+
+```python
+from neuro2midi import s2p_io, analysis, midi_out
+
+rec    = s2p_io.load_recording('/path/to/suite2p/plane0')
+result = analysis.analyse(rec, scale='minor pentatonic', root='A')
+notes  = analysis.build_notes(result)
+midi_out.write_midi('out.mid', notes, bpm=result.bpm_suggested, speed=2.0)
+```
+
+## Inputs
+
+| file | required | used for |
+|---|---|---|
+| `stat.npy` | yes | ROI pixel masks, for the canvas and click selection |
+| `ops.npy` | recommended | frame rate and mean projection |
+| `iscell.npy` | recommended | which ROIs to keep |
+| `F.npy` | recommended | baseline fluorescence → pitch |
+| `Fneu.npy` | optional | neuropil correction |
+| `spks.npy` | optional | event times and velocities |
+| MCMC spike times | optional | overrides `spks.npy` as the event source |
+
+`.npy` object arrays, NaN-padded 2-D arrays and `.mat` files (v5, v7, v7.3) are
+all accepted for spike times. With neither `spks.npy` nor an MCMC file, events
+are thresholded from dF/F.
+
+## Tests
+
+```bash
+python tests/test_pipeline.py                    # 61 checks
+xvfb-run -a python tests/test_gui.py             # 33 checks, drives the real GUI
+```
+
+The suite builds a synthetic recording with known structure planted in it —
+cells cycling at exactly 2.0 / 1.0 / 0.5 s, a correlated trio, a baseline
+ladder — and verifies the analysis recovers all of it, that the tempo vote
+lands on 120 BPM, that pitch spans exactly four octaves and stays in key, and
+that the MIDI we write is parsed identically by `mido`. The A/V tests generate
+real clips with ffmpeg and mux them.

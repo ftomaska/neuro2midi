@@ -1,0 +1,458 @@
+{
+  "file": "example_synthetic.mid",
+  "bpm": 120.0,
+  "ticks_per_beat": 480,
+  "timing": "quantised",
+  "grid": "1/16",
+  "quantise_strength": 1.0,
+  "swing": 0.0,
+  "playback_speed": 2.0,
+  "time_signature": [
+    4,
+    4
+  ],
+  "track_mode": "per_group",
+  "tracks": [
+    {
+      "name": "Drums",
+      "channel": 9,
+      "notes": 825
+    },
+    {
+      "name": "Chord 1",
+      "channel": 0,
+      "notes": 111
+    },
+    {
+      "name": "Melody",
+      "channel": 1,
+      "notes": 1535
+    }
+  ],
+  "n_notes": 2471,
+  "merged_duplicates": 134,
+  "length_beats": 150.0,
+  "length_seconds_audio": 75.0,
+  "length_seconds_recording": 150.0,
+  "bars_4_4": 37.5,
+  "cell_map": [
+    {
+      "cell": 0,
+      "roi": 0,
+      "role": "drum",
+      "pitch": 36,
+      "label": "Kick",
+      "group": -1,
+      "baseline_F": 178.379,
+      "bpm": 120.0,
+      "periodicity": 0.995
+    },
+    {
+      "cell": 1,
+      "roi": 1,
+      "role": "drum",
+      "pitch": 36,
+      "label": "Low Tom",
+      "group": -1,
+      "baseline_F": 251.123,
+      "bpm": 120.0,
+      "periodicity": 0.997
+    },
+    {
+      "cell": 2,
+      "roi": 2,
+      "role": "drum",
+      "pitch": 38,
+      "label": "High Tom",
+      "group": -1,
+      "baseline_F": 365.112,
+      "bpm": 120.0,
+      "periodicity": 0.999
+    },
+    {
+      "cell": 3,
+      "roi": 3,
+      "role": "melody",
+      "pitch": 36,
+      "label": "C2",
+      "group": -1,
+      "baseline_F": 252.233,
+      "bpm": 101.05,
+      "periodicity": 0.028
+    },
+    {
+      "cell": 4,
+      "roi": 4,
+      "role": "melody",
+      "pitch": 36,
+      "label": "C2",
+      "group": -1,
+      "baseline_F": 294.021,
+      "bpm": 80.0,
+      "periodicity": 0.07
+    },
+    {
+      "cell": 5,
+      "roi": 5,
+      "role": "melody",
+      "pitch": 36,
+      "label": "C2",
+      "group": -1,
+      "baseline_F": 319.233,
+      "bpm": 72.73,
+      "periodicity": 0.034
+    },
+    {
+      "cell": 6,
+      "roi": 6,
+      "role": "melody",
+      "pitch": 38,
+      "label": "D2",
+      "group": -1,
+      "baseline_F": 349.155,
+      "bpm": 97.96,
+      "periodicity": 0.043
+    },
+    {
+      "cell": 7,
+      "roi": 7,
+      "role": "melody",
+      "pitch": 40,
+      "label": "E2",
+      "group": -1,
+      "baseline_F": 381.412,
+      "bpm": 110.34,
+      "periodicity": 0.094
+    },
+    {
+      "cell": 8,
+      "roi": 8,
+      "role": "melody",
+      "pitch": 43,
+      "label": "G2",
+      "group": -1,
+      "baseline_F": 418.627,
+      "bpm": 85.71,
+      "periodicity": 0.013
+    },
+    {
+      "cell": 9,
+      "roi": 9,
+      "role": "melody",
+      "pitch": 43,
+      "label": "G2",
+      "group": -1,
+      "baseline_F": 447.397,
+      "bpm": 104.35,
+      "periodicity": 0.114
+    },
+    {
+      "cell": 10,
+      "roi": 10,
+      "role": "chord",
+      "pitch": 45,
+      "label": "A2",
+      "group": 0,
+      "baseline_F": 476.828,
+      "bpm": 109.09,
+      "periodicity": 0.091
+    },
+    {
+      "cell": 11,
+      "roi": 11,
+      "role": "chord",
+      "pitch": 48,
+      "label": "C3",
+      "group": 0,
+      "baseline_F": 507.929,
+      "bpm": 129.73,
+      "periodicity": 0.067
+    },
+    {
+      "cell": 12,
+      "roi": 12,
+      "role": "chord",
+      "pitch": 50,
+      "label": "D3",
+      "group": 0,
+      "baseline_F": 539.147,
+      "bpm": 106.67,
+      "periodicity": 0.074
+    },
+    {
+      "cell": 13,
+      "roi": 13,
+      "role": "melody",
+      "pitch": 50,
+      "label": "D3",
+      "group": -1,
+      "baseline_F": 572.46,
+      "bpm": 72.73,
+      "periodicity": 0.07
+    },
+    {
+      "cell": 14,
+      "roi": 14,
+      "role": "melody",
+      "pitch": 52,
+      "label": "E3",
+      "group": -1,
+      "baseline_F": 609.597,
+      "bpm": 70.59,
+      "periodicity": 0.106
+    },
+    {
+      "cell": 15,
+      "roi": 15,
+      "role": "melody",
+      "pitch": 55,
+      "label": "G3",
+      "group": -1,
+      "baseline_F": 645.17,
+      "bpm": 75.0,
+      "periodicity": 0.04
+    },
+    {
+      "cell": 16,
+      "roi": 16,
+      "role": "melody",
+      "pitch": 55,
+      "label": "G3",
+      "group": -1,
+      "baseline_F": 671.164,
+      "bpm": 120.0,
+      "periodicity": 0.046
+    },
+    {
+      "cell": 17,
+      "roi": 17,
+      "role": "melody",
+      "pitch": 57,
+      "label": "A3",
+      "group": -1,
+      "baseline_F": 696.024,
+      "bpm": 77.42,
+      "periodicity": 0.06
+    },
+    {
+      "cell": 18,
+      "roi": 18,
+      "role": "melody",
+      "pitch": 57,
+      "label": "A3",
+      "group": -1,
+      "baseline_F": 728.522,
+      "bpm": 103.23,
+      "periodicity": 0.06
+    },
+    {
+      "cell": 19,
+      "roi": 19,
+      "role": "melody",
+      "pitch": 60,
+      "label": "C4",
+      "group": -1,
+      "baseline_F": 767.232,
+      "bpm": 126.32,
+      "periodicity": 0.163
+    },
+    {
+      "cell": 20,
+      "roi": 20,
+      "role": "drum",
+      "pitch": 62,
+      "label": "Snare",
+      "group": -1,
+      "baseline_F": 823.279,
+      "bpm": 82.76,
+      "periodicity": 0.597
+    },
+    {
+      "cell": 21,
+      "roi": 21,
+      "role": "drum",
+      "pitch": 67,
+      "label": "Mid Tom",
+      "group": -1,
+      "baseline_F": 909.695,
+      "bpm": 75.0,
+      "periodicity": 0.583
+    },
+    {
+      "cell": 22,
+      "roi": 22,
+      "role": "melody",
+      "pitch": 64,
+      "label": "E4",
+      "group": -1,
+      "baseline_F": 858.503,
+      "bpm": 72.73,
+      "periodicity": 0.02
+    },
+    {
+      "cell": 23,
+      "roi": 23,
+      "role": "melody",
+      "pitch": 67,
+      "label": "G4",
+      "group": -1,
+      "baseline_F": 894.721,
+      "bpm": 92.31,
+      "periodicity": 0.02
+    },
+    {
+      "cell": 24,
+      "roi": 24,
+      "role": "melody",
+      "pitch": 69,
+      "label": "A4",
+      "group": -1,
+      "baseline_F": 926.508,
+      "bpm": 111.63,
+      "periodicity": 0.011
+    },
+    {
+      "cell": 25,
+      "roi": 25,
+      "role": "melody",
+      "pitch": 69,
+      "label": "A4",
+      "group": -1,
+      "baseline_F": 962.83,
+      "bpm": 120.0,
+      "periodicity": 0.012
+    },
+    {
+      "cell": 26,
+      "roi": 26,
+      "role": "melody",
+      "pitch": 72,
+      "label": "C5",
+      "group": -1,
+      "baseline_F": 986.918,
+      "bpm": 133.33,
+      "periodicity": 0.111
+    },
+    {
+      "cell": 27,
+      "roi": 27,
+      "role": "melody",
+      "pitch": 74,
+      "label": "D5",
+      "group": -1,
+      "baseline_F": 1017.795,
+      "bpm": 129.73,
+      "periodicity": 0.014
+    },
+    {
+      "cell": 28,
+      "roi": 28,
+      "role": "melody",
+      "pitch": 74,
+      "label": "D5",
+      "group": -1,
+      "baseline_F": 1041.575,
+      "bpm": 123.08,
+      "periodicity": 0.057
+    },
+    {
+      "cell": 29,
+      "roi": 29,
+      "role": "melody",
+      "pitch": 76,
+      "label": "E5",
+      "group": -1,
+      "baseline_F": 1075.142,
+      "bpm": 75.0,
+      "periodicity": 0.077
+    },
+    {
+      "cell": 30,
+      "roi": 30,
+      "role": "melody",
+      "pitch": 79,
+      "label": "G5",
+      "group": -1,
+      "baseline_F": 1104.984,
+      "bpm": 72.18,
+      "periodicity": 0.207
+    },
+    {
+      "cell": 31,
+      "roi": 31,
+      "role": "melody",
+      "pitch": 79,
+      "label": "G5",
+      "group": -1,
+      "baseline_F": 1140.922,
+      "bpm": 88.89,
+      "periodicity": 0.018
+    },
+    {
+      "cell": 32,
+      "roi": 32,
+      "role": "melody",
+      "pitch": 81,
+      "label": "A5",
+      "group": -1,
+      "baseline_F": 1168.846,
+      "bpm": 128.86,
+      "periodicity": 0.11
+    },
+    {
+      "cell": 33,
+      "roi": 33,
+      "role": "melody",
+      "pitch": 84,
+      "label": "C6",
+      "group": -1,
+      "baseline_F": 1213.786,
+      "bpm": 126.32,
+      "periodicity": 0.132
+    },
+    {
+      "cell": 34,
+      "roi": 34,
+      "role": "melody",
+      "pitch": 84,
+      "label": "C6",
+      "group": -1,
+      "baseline_F": 1242.461,
+      "bpm": 84.21,
+      "periodicity": 0.029
+    },
+    {
+      "cell": 35,
+      "roi": 35,
+      "role": "melody",
+      "pitch": 84,
+      "label": "C6",
+      "group": -1,
+      "baseline_F": 1266.641,
+      "bpm": 107.87,
+      "periodicity": 0.113
+    },
+    {
+      "cell": 36,
+      "roi": 36,
+      "role": "melody",
+      "pitch": 84,
+      "label": "C6",
+      "group": -1,
+      "baseline_F": 1297.054,
+      "bpm": 75.0,
+      "periodicity": 0.045
+    },
+    {
+      "cell": 37,
+      "roi": 37,
+      "role": "melody",
+      "pitch": 84,
+      "label": "C6",
+      "group": -1,
+      "baseline_F": 1330.418,
+      "bpm": 137.14,
+      "periodicity": 0.136
+    }
+  ]
+}

@@ -1,0 +1,298 @@
+"""
+End-to-end verification against the synthetic recording.
+
+Checks that the analysis recovers what was deliberately planted in the data,
+and that the MIDI written by our own dependency-free writer is parsed
+identically by `mido` (an independent implementation).
+
+    python tests/test_pipeline.py
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from neuro2midi import analysis as an          # noqa: E402
+from neuro2midi import av_sync, midi_out, s2p_io  # noqa: E402
+from tests.make_synthetic import CHORD, JITTERED, PERIODIC  # noqa: E402
+from tests import make_synthetic                # noqa: E402
+
+PASS, FAIL = [], []
+
+
+def check(name, cond, detail=''):
+    (PASS if cond else FAIL).append(name)
+    print(f'  {"PASS" if cond else "FAIL"}  {name}' + (f'  — {detail}' if detail else ''))
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix='n2m_')
+    syn = os.path.join(tmp, 'suite2p')
+    make_synthetic.main(syn)
+    print()
+
+    # ── load ──
+    print('LOADING')
+    rec = s2p_io.load_recording(folder=syn, log=lambda m: None)
+    check('iscell filter applied', rec.n_cells == 38, f'{rec.n_cells} cells')
+    check('frame rate from ops', abs(rec.fs - 20.0) < 1e-6, f'{rec.fs} Hz')
+    check('duration correct', abs(rec.duration - 150.0) < 0.1,
+          f'{rec.duration:.1f}s')
+    check('mean image loaded', rec.mean_img is not None
+          and rec.mean_img.shape == (256, 256))
+    check('label map covers ROIs',
+          rec.label_map((256, 256)).max() == rec.n_cells)
+
+    # ── analysis ──
+    print('\nANALYSIS')
+    res = an.analyse(rec, scale='minor pentatonic', root='A',
+                     log=lambda m: None)
+    roles = {c.index: c.role for c in res.cells}
+
+    drums = {i for i, r in roles.items() if r == 'drum'}
+    check('strictly periodic cells became drums',
+          set(PERIODIC).issubset(drums), f'drums={sorted(drums)}')
+    check('jittered periodic cells also detected',
+          set(JITTERED).issubset(drums))
+    check('drums are a small minority', len(drums) <= 6, f'{len(drums)}')
+
+    check('suggested tempo folds to 120', abs(res.bpm_suggested - 120.0) < 2.0,
+          f'{res.bpm_suggested:.2f} BPM')
+    for cell, period in PERIODIC.items():
+        c = res.cells[cell]
+        check(f'cell {cell} period ≈ {period}s',
+              abs(c.period - period) < 0.15, f'{c.period:.3f}s')
+        check(f'cell {cell} folds to 120 BPM', abs(c.bpm - 120.0) < 3.0,
+              f'{c.bpm:.1f}')
+
+    chord_cells = {i for i, r in roles.items() if r == 'chord'}
+    check('correlated trio grouped as a chord',
+          set(CHORD).issubset(chord_cells), f'chord cells={sorted(chord_cells)}')
+    check('exactly one chord group found', len(res.groups) == 1,
+          f'{len(res.groups)} groups')
+    check('chord group is the planted trio',
+          len(res.groups) == 1 and sorted(res.groups[0]) == sorted(CHORD),
+          str(res.groups[0] if res.groups else None))
+    check('uncorrelated cells were not grouped',
+          all(len(set(g) - set(CHORD)) == 0 for g in res.groups))
+
+    # ── pitch mapping ──
+    print('\nPITCH MAPPING')
+    mel = [c for c in res.cells if c.role == 'melody']
+    pitches = np.array([c.pitch for c in mel])
+    span = pitches.max() - pitches.min()
+    check('melodic range spans about 4 octaves', 40 <= span <= 48,
+          f'{span} semitones ({an.note_name(pitches.min())}–'
+          f'{an.note_name(pitches.max())})')
+    check('all pitches are in A minor pentatonic',
+          set(int(p) % 12 for p in pitches).issubset(
+              {(9 + d) % 12 for d in an.SCALES['minor pentatonic']}))
+
+    # baseline F rises with cell index, so pitch must rise monotonically too
+    order = sorted(mel, key=lambda c: c.baseline)
+    ranks = [c.pitch for c in order]
+    check('pitch increases with baseline F',
+          all(b >= a for a, b in zip(ranks, ranks[1:])))
+
+    base = an.compute_baselines(rec.F, 30.0)
+    check('baseline is the 30th percentile of F',
+          np.allclose(base, np.percentile(rec.F, 30, axis=1)))
+
+    pf = an.baselines_to_pitch(base, 10, 90, 60, 4.0)
+    check('p10→p90 maps to exactly 4 octaves',
+          abs((pf.max() - pf.min()) - 48.0) < 1e-6, f'{pf.max() - pf.min():.2f}')
+    check('pitch range is centred on the centre note',
+          abs((pf.max() + pf.min()) / 2 - 60) < 1e-6)
+
+    # ── chord voicing ──
+    print('\nCHORD VOICING')
+    grid = an.scale_grid('A', 'minor pentatonic')
+    spread = an.spread_voicing([60, 60, 60], grid)
+    check('colliding voices are spread apart', len(set(spread)) == 3,
+          str(spread))
+    check('spread voices stay in the scale',
+          all(p in set(grid.tolist()) for p in spread))
+    check('spread voicing is idempotent',
+          an.spread_voicing(spread, grid) == spread)
+
+    notes = an.build_notes(res, log=lambda m: None)
+    chord_notes = [n for n in notes if n.track == 'chords']
+    strikes = {}
+    for n in chord_notes:
+        strikes.setdefault(round(n.time, 3), set()).add(n.pitch)
+    poly = [len(v) for v in strikes.values()]
+    check('chord strikes are polyphonic',
+          poly and min(poly) >= 2 and max(poly) == 3,
+          f'voices per strike: min={min(poly)} max={max(poly)}')
+
+    # ── MIDI written, then read back by mido ──
+    print('\nMIDI FILE')
+    out = os.path.join(tmp, 'test.mid')
+    meta = midi_out.write_midi(out, notes, bpm=120.0, speed=2.0,
+                               timing='quantised', grid='1/16',
+                               track_mode='per_group', cells=res.cells,
+                               log=lambda m: None)
+    check('midi file written', os.path.getsize(out) > 100,
+          f'{os.path.getsize(out)} bytes')
+    check('sidecar json written',
+          os.path.isfile(os.path.splitext(out)[0] + '.json'))
+
+    try:
+        import mido
+    except ImportError:
+        print('  SKIP  mido not installed — cannot cross-validate')
+        mido = None
+
+    if mido:
+        mf = mido.MidiFile(out)
+        check('mido parses the file', mf.type == 1, f'format {mf.type}')
+        check('ticks per beat preserved', mf.ticks_per_beat == 480)
+        check('track count matches metadata',
+              len(mf.tracks) == len(meta['tracks']) + 1,
+              f'{len(mf.tracks)} tracks (1 tempo + {len(meta["tracks"])})')
+
+        tempos = [m.tempo for t in mf.tracks for m in t
+                  if m.type == 'set_tempo']
+        check('tempo is 120 BPM', tempos
+              and abs(mido.tempo2bpm(tempos[0]) - 120.0) < 0.01,
+              f'{mido.tempo2bpm(tempos[0]):.2f}' if tempos else 'none')
+
+        ons = [m for t in mf.tracks for m in t
+               if m.type == 'note_on' and m.velocity > 0]
+        offs = [m for t in mf.tracks for m in t if m.type == 'note_off']
+        check('note count matches what we wrote',
+              len(ons) == meta['n_notes'],
+              f'{len(ons)} note-ons vs {meta["n_notes"]} written')
+        check('every note-on has a note-off', len(ons) == len(offs))
+        check('no stuck notes', _no_stuck(mf))
+        check('velocities in range',
+              all(1 <= m.velocity <= 127 for m in ons))
+
+        drum_tracks = [t for t in mf.tracks
+                       if any(m.type == 'note_on' and m.channel == 9
+                              for m in t)]
+        check('drums are on MIDI channel 10', len(drum_tracks) == 1)
+        drum_pitches = {m.note for t in drum_tracks for m in t
+                        if m.type == 'note_on'}
+        check('drum pitches come from the GM kit',
+              drum_pitches.issubset({n for n, _ in an.DRUM_KIT}),
+              str(sorted(drum_pitches)))
+
+        check('file length matches metadata',
+              abs(mf.length - meta['length_seconds_audio']) < 0.5,
+              f'{mf.length:.2f}s vs {meta["length_seconds_audio"]:.2f}s')
+
+    # ── timing semantics ──
+    print('\nTIMING')
+    check('speed factor halves musical time',
+          abs(midi_out.seconds_to_beats(60.0, 120.0, 2.0) - 60.0) < 1e-9)
+    check('quantise snaps to the 1/16 grid',
+          abs(midi_out.quantise_beats(0.26, '1/16', 1.0) - 0.25) < 1e-9)
+    check('strength 0 leaves timing untouched',
+          abs(midi_out.quantise_beats(0.26, '1/16', 0.0) - 0.26) < 1e-9)
+    check('strength 0.5 moves half way',
+          abs(midi_out.quantise_beats(0.26, '1/16', 0.5) - 0.255) < 1e-9)
+    check('swing delays off-beats',
+          midi_out.quantise_beats(0.25, '1/16', 1.0, 1.0) > 0.25)
+
+    rt = midi_out.write_midi(os.path.join(tmp, 'rt.mid'), notes, bpm=120.0,
+                             speed=2.0, timing='realtime', log=lambda m: None)
+    check('realtime export records its mode', rt['timing'] == 'realtime')
+    check('realtime and quantised span a similar length',
+          abs(rt['length_beats'] - meta['length_beats']) < 4.0,
+          f'{rt["length_beats"]:.1f} vs {meta["length_beats"]:.1f} beats')
+    check('recording-time length accounts for speed',
+          abs(meta['length_seconds_recording']
+              - meta['length_seconds_audio'] * 2.0) < 0.01)
+
+    # ── A/V sync ──
+    print('\nA/V SYNC')
+    ffmpeg = av_sync.find_ffmpeg()
+    check('ffmpeg found', ffmpeg is not None, str(ffmpeg))
+    if ffmpeg:
+        vid = os.path.join(tmp, 'v.mp4')
+        aud = os.path.join(tmp, 'a.wav')
+        subprocess.run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'lavfi',
+                        '-i', 'testsrc=size=320x240:rate=25:duration=8',
+                        '-pix_fmt', 'yuv420p', vid], check=True)
+        subprocess.run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'lavfi',
+                        '-i', 'sine=frequency=440:duration=8', aud], check=True)
+
+        check('video duration probed',
+              abs((av_sync.probe_duration(vid) or 0) - 8.0) < 0.3)
+        check('audio duration probed',
+              abs((av_sync.probe_duration(aud) or 0) - 8.0) < 0.3)
+
+        synced = os.path.join(tmp, 'synced.mp4')
+        av_sync.mux(vid, aud, synced, fit='video', fade_out=0.5,
+                    log=lambda m: None)
+        check('muxed file exists', os.path.isfile(synced))
+        check('muxed length matches the video',
+              abs((av_sync.probe_duration(synced) or 0) - 8.0) < 0.5)
+        check('muxed file has an audio stream', _has_audio(synced, ffmpeg))
+
+        offset = os.path.join(tmp, 'offset.mp4')
+        av_sync.mux(vid, aud, offset, offset=2.0, fit='video',
+                    log=lambda m: None)
+        check('offset mux succeeds', os.path.isfile(offset))
+
+        rep = av_sync.check_alignment(aud, vid,
+                                      {'length_seconds_audio': 8.0, 'bpm': 120})
+        check('alignment check passes on matched files', not rep['warnings'],
+              str(rep['warnings']))
+        rep2 = av_sync.check_alignment(aud, vid,
+                                       {'length_seconds_audio': 30.0,
+                                        'bpm': 120})
+        check('alignment check catches a tempo mismatch',
+              any('BPM' in w for w in rep2['warnings']))
+
+    # ── CLI ──
+    print('\nCLI')
+    cli_out = os.path.join(tmp, 'cli.mid')
+    res_cli = subprocess.run(
+        [sys.executable, '-m', 'neuro2midi', '--cli', syn, '-o', cli_out,
+         '--scale', 'major', '--root', 'D', '--speed', '2'],
+        capture_output=True, text=True,
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    check('cli exits cleanly', res_cli.returncode == 0,
+          (res_cli.stderr or '').strip()[-200:])
+    check('cli wrote a midi file', os.path.isfile(cli_out))
+
+    print(f'\n{len(PASS)} passed, {len(FAIL)} failed')
+    if FAIL:
+        for name in FAIL:
+            print(f'  FAILED: {name}')
+        return 1
+    return 0
+
+
+def _no_stuck(mf):
+    """Every channel/pitch that goes on must come off before going on again."""
+    import mido
+    for track in mf.tracks:
+        active = set()
+        for m in track:
+            if m.type == 'note_on' and m.velocity > 0:
+                if (m.channel, m.note) in active:
+                    return False
+                active.add((m.channel, m.note))
+            elif m.type == 'note_off' or (m.type == 'note_on' and m.velocity == 0):
+                active.discard((m.channel, m.note))
+        if active:
+            return False
+    return True
+
+
+def _has_audio(path, ffmpeg):
+    res = subprocess.run([ffmpeg, '-hide_banner', '-i', path],
+                         capture_output=True, text=True)
+    return 'Audio:' in (res.stderr or '')
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
