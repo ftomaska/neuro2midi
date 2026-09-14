@@ -147,6 +147,14 @@ class App(tk.Tk):
         self.s_thresh.pack(**pad)
         self.p_basepct = ParamRow(f, 'baseline percentile', '30', width=8)
         self.p_basepct.pack(**pad)
+        self.s_kurt = SliderRow(f, 'min kurtosis', 0.0, 60.0, 10.0,
+                                resolution=0.5)
+        self.s_kurt.pack(**pad)
+        tk.Label(f, text='Excess kurtosis of dF/F (Gaussian = 0). Cells below '
+                         'this are dropped before roles are assigned — set 0 '
+                         'to keep everything.',
+                 bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
+                 justify='left', wraplength=326).pack(**pad)
         prow = tk.Frame(f, bg=PANEL_BG)
         prow.pack(**pad)
         self.p_plo = ParamRow(prow, 'pitch pct lo', '10', width=5)
@@ -534,6 +542,7 @@ class App(tk.Tk):
             invert=self.v_invert.get(),
             scale=self.v_scale.get(), root=self.v_root.get(),
             threshold=self.s_thresh.get(),
+            min_kurtosis=self.s_kurt.get(),
             periodicity=self.s_period.get(),
             drum_method=self.v_drummethod.get(),
             prominence=self.s_prom.get(),
@@ -714,6 +723,8 @@ class App(tk.Tk):
             f'role      {c.role}',
             f'note      {c.label}',
             f'baseline  {c.baseline:,.1f}',
+            f'kurtosis  {c.kurtosis:.1f}'
+            + ('  (below cut)' if c.excluded else ''),
             f'events    {c.n_events}  ({c.rate:.2f}/s)',
             f'period    {c.period:.2f}s → {c.bpm:.1f} BPM',
             f'fft peak  {c.peak_freq:.3f} Hz',
@@ -771,6 +782,7 @@ class App(tk.Tk):
             invert_pitch=opts['invert'],
             scale=opts['scale'], root=opts['root'],
             spks_threshold=opts['threshold'],
+            min_kurtosis=opts['min_kurtosis'],
             drum_method=opts['drum_method'],
             drum_min_periodicity=opts['periodicity'],
             drum_min_prominence=opts['prominence'],
@@ -800,6 +812,9 @@ class App(tk.Tk):
             self._log('run Analyse first', 'warn')
             return
         cells = self.result.cells
+
+        # cells that failed the kurtosis gate stay out of every bulk operation
+        cells = [c for c in cells if not c.excluded]
 
         if which == 'none':
             for c in cells:
@@ -869,9 +884,12 @@ class App(tk.Tk):
         counts = {r: sum(1 for c in res.cells if c.role == r) for r in ROLES}
         live_groups = {c.group for c in res.cells
                        if c.role == 'chord' and c.group >= 0}
+        n_excl = sum(1 for c in res.cells if c.excluded)
         summary = [f'{counts["drum"]:>3} drum   {counts["chord"]:>3} chord',
                    f'{counts["melody"]:>3} melody {counts["off"]:>3} off',
                    f'{len(live_groups)} chord group(s)']
+        if n_excl:
+            summary.append(f'{n_excl} below kurtosis cut')
         for c in sorted((c for c in res.cells if c.role == 'drum'),
                         key=lambda c: -c.period):
             summary.append(f'  {c.drum_name:<10}{c.bpm:6.1f} BPM '

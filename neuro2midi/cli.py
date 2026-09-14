@@ -44,6 +44,9 @@ def build_parser() -> argparse.ArgumentParser:
     g = p.add_argument_group('roles')
     g.add_argument('--threshold', type=float, default=0.15,
                    help='spks event threshold (fraction of each cell peak)')
+    g.add_argument('--min-kurtosis', type=float, default=10.0,
+                   help='drop cells whose dF/F excess kurtosis is below this '
+                        '(default 10; 0 keeps everything)')
     g.add_argument('--drum-method', default='spectral',
                    choices=['spectral', 'interval'],
                    help='rank drum candidates by FFT peak prominence '
@@ -138,6 +141,7 @@ def main(argv=None) -> int:
         pitch_p_hi=args.pitch_hi, center_note=args.center,
         octaves=args.octaves, invert_pitch=args.invert,
         scale=args.scale, root=args.root, spks_threshold=args.threshold,
+        min_kurtosis=args.min_kurtosis,
         drum_method=args.drum_method,
         drum_min_periodicity=args.periodicity,
         drum_min_prominence=args.prominence,

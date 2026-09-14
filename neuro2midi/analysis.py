@@ -71,6 +71,8 @@ class CellInfo:
     centroid: tuple = (0.0, 0.0)
 
     baseline: float = 0.0      # 30th-percentile F
+    kurtosis: float = 0.0      # excess kurtosis of dF/F — trace sparseness
+    excluded: bool = False     # failed the kurtosis gate; stays out of bulk ops
     pitch_float: float = 60.0  # continuous pitch before snapping
     pitch: int = 60            # final MIDI pitch
 
@@ -136,6 +138,30 @@ class AnalysisResult:
 
 
 # ── Baseline → pitch ─────────────────────────────────────────────────────────
+
+def compute_kurtosis(traces: np.ndarray, fisher: bool = True) -> np.ndarray:
+    """
+    Per-cell kurtosis — the sparseness/"spikiness" of each trace.
+
+    A cell with clear, isolated calcium transients sitting on a quiet baseline
+    is strongly leptokurtic; a flat or noise-dominated ROI is not. It is the
+    cheapest honest proxy for whether a cell is worth listening to.
+
+    fisher=True returns EXCESS kurtosis (a Gaussian scores 0, which is the
+    scipy default); fisher=False returns the Pearson definition, 3 higher.
+    """
+    x = np.asarray(traces, dtype=np.float64)
+    if x.ndim == 1:
+        x = x[None, :]
+    mu = x.mean(axis=1, keepdims=True)
+    d = x - mu
+    m2 = (d ** 2).mean(axis=1)
+    m4 = (d ** 4).mean(axis=1)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        k = np.where(m2 > 0, m4 / (m2 ** 2), 0.0)
+    k = np.nan_to_num(k, nan=0.0, posinf=0.0)
+    return k - 3.0 if fisher else k
+
 
 def compute_baselines(F: np.ndarray, pct: float = 30.0) -> np.ndarray:
     """Per-cell baseline fluorescence = `pct`-th percentile of its own trace."""
@@ -447,6 +473,8 @@ def analyse(rec, *,
             invert_pitch: bool = False,
             scale: str = 'chromatic', root: str = 'C',
             spks_threshold: float = 0.15,
+            min_kurtosis: float = 10.0,
+            kurtosis_fisher: bool = True,
             drum_method: str = 'spectral',       # 'spectral' | 'interval'
             drum_min_periodicity: float = 0.55,
             drum_min_prominence: float = 3.0,
@@ -494,6 +522,16 @@ def analyse(rec, *,
                                  center_note, octaves, invert_pitch)
     pitches = snap_to_scale(pitch_f, root, scale)
 
+    # ── quality gate ──
+    # Applied BEFORE any role assignment, so drums and chord groups are only
+    # ever formed among cells whose traces are actually worth listening to.
+    if rec.F is not None:
+        kurt = compute_kurtosis(_dff(rec.F, baseline_pct), kurtosis_fisher)
+    elif rec.spks is not None:
+        kurt = compute_kurtosis(rec.spks, kurtosis_fisher)
+    else:
+        kurt = np.full(n, np.inf)   # nothing to judge on — let everything past
+
     cents = rec.centroids()
     cells = []
     for i in range(n):
@@ -504,8 +542,13 @@ def analyse(rec, *,
             # the spectrum, not the interval statistics, defines the cycle
             period = 1.0 / pk_f
             bpm = fold_bpm(60.0 * pk_f, bpm_lo, bpm_hi)
+        k_i = float(kurt[i]) if i < len(kurt) else 0.0
+        # a threshold of 0 or less means "no gate" — kurtosis can legitimately
+        # be slightly negative, so a literal >= 0 would still drop cells
+        fails = min_kurtosis > 0 and k_i < min_kurtosis
         cells.append(CellInfo(
             peak_freq=pk_f, prominence=prom,
+            kurtosis=k_i, excluded=fails,
             index=i,
             roi_id=int(rec.cell_ids[i]) if rec.cell_ids is not None else i,
             centroid=(float(cents[i][0]), float(cents[i][1])),
@@ -514,15 +557,30 @@ def analyse(rec, *,
             n_events=int(len(events[i])),
             rate=float(len(events[i]) / duration) if duration else 0.0,
             period=period, bpm=bpm, periodicity=score, regularity=reg,
-            role='melody' if len(events[i]) else 'off',
+            role='off' if (fails or not len(events[i])) else 'melody',
         ))
+
+    if np.isfinite(kurt).all() and n:
+        n_pass = sum(1 for c in cells if not c.excluded)
+        log(f'kurtosis gate: {n_pass}/{n} cells pass '
+            + (f'(excess kurtosis >= {min_kurtosis:g})' if min_kurtosis > 0
+               else '(gate off)'))
+        # always report the spread — it is the only way to pick a sane
+        # threshold for a given recording
+        qs = np.percentile(kurt, [5, 50, 95])
+        log(f'  distribution: min {kurt.min():.1f}  p5 {qs[0]:.1f}  '
+            f'median {qs[1]:.1f}  p95 {qs[2]:.1f}  max {kurt.max():.1f}')
+        if n_pass == 0:
+            log(f'  nothing passed — try a threshold near {qs[1]:.0f} '
+                f'to keep the better half, or 0 to keep everything')
 
     # ── drums: the most convincingly periodic cells ──
     drum_idx = []
     if enable_drums:
         spectral = drum_method == 'spectral'
         eligible = [c for c in cells
-                    if c.n_events >= drum_min_events and c.bpm > 0]
+                    if c.n_events >= drum_min_events and c.bpm > 0
+                    and not c.excluded]
         if spectral:
             eligible.sort(key=lambda c: -c.prominence)
             passing = [c for c in eligible
@@ -572,7 +630,7 @@ def analyse(rec, *,
         # fall back to a tempo vote from every cell that shows any rhythm
         floor = 1.5 if drum_method == 'spectral' else 0.2
         votes = [(c.bpm, _weight(c)) for c in cells
-                 if c.bpm > 0 and _weight(c) > floor]
+                 if c.bpm > 0 and _weight(c) > floor and not c.excluded]
         if votes:
             bpm_suggested, bpm_cands = suggest_bpm(
                 [v[0] for v in votes], [v[1] for v in votes], bpm_lo, bpm_hi)

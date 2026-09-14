@@ -30,6 +30,11 @@ CHORD = [10, 11, 12]
 # the cells interval-regularity scoring misses and the FFT should find.
 RHYTHMIC = {30: 1.0, 31: 0.6}      # cell -> modulation frequency in Hz
 
+# Kurtosis spans the quality range: a few sparse, high-contrast transients on a
+# quiet baseline (what a good cell looks like) against flat noise-only ROIs.
+SPARSE = [32, 33]                  # few large events  -> high kurtosis
+NOISY = [34, 35]                   # no events, noise  -> low kurtosis
+
 
 def main(out_dir):
     rng = np.random.default_rng(7)
@@ -64,10 +69,15 @@ def main(out_dir):
         frames = np.flatnonzero(rng.random(N_FRAMES) < np.clip(rate, 0, 1))
         stamp(cell, frames)
 
+    # sparse, high-contrast cells — the ones a kurtosis gate should keep
+    for cell in SPARSE:
+        stamp(cell, rng.choice(np.arange(50, N_FRAMES - 50), 7, replace=False),
+              amp=1.0)
+
     # everything else: Poisson
     others = [i for i in range(N_CELLS)
               if i not in PERIODIC and i not in JITTERED and i not in CHORD
-              and i not in RHYTHMIC]
+              and i not in RHYTHMIC and i not in SPARSE and i not in NOISY]
     for cell in others:
         n = rng.integers(25, 90)
         stamp(cell, rng.choice(N_FRAMES, n, replace=False))
@@ -78,7 +88,11 @@ def main(out_dir):
     for i in range(N_CELLS):
         baseline = 200.0 + 40.0 * i                      # the pitch ladder
         transient = np.convolve(spks[i], kern, mode='full')[:N_FRAMES]
-        F[i] = baseline + 150.0 * transient + rng.normal(0, 12.0, N_FRAMES)
+        # sparse cells get big transients on a quiet baseline (high kurtosis);
+        # the noise-only cells get no transients at all (low kurtosis)
+        amp = 900.0 if i in SPARSE else 150.0
+        noise = 4.0 if i in SPARSE else 12.0
+        F[i] = baseline + amp * transient + rng.normal(0, noise, N_FRAMES)
     Fneu = (0.3 * F + rng.normal(0, 5.0, F.shape)).astype(np.float32)
 
     # ROIs: an 8x5 grid of 7x7 squares
@@ -123,6 +137,7 @@ def main(out_dir):
           f'{N_FRAMES} frames @ {FS} Hz = {N_FRAMES / FS:.0f}s')
     print(f'  periodic: {PERIODIC}  jittered: {JITTERED}  chord: {CHORD}')
     print(f'  rhythmic-but-irregular: {RHYTHMIC}')
+    print(f'  sparse (high kurtosis): {SPARSE}   noise-only: {NOISY}')
 
 
 if __name__ == '__main__':

@@ -78,6 +78,7 @@ def main():
     # ── analyse ──
     app.v_scale.set('minor pentatonic')
     app.v_root.set('A')
+    app.s_kurt.set(0)          # role assertions below need the gate open
     app._run_analysis()
     ok = pump(app, 60, lambda: app.result is not None and not app._busy)
     pump(app, 2)
@@ -198,6 +199,39 @@ def main():
           f'{len(now_playing & was_playing)}')
     app._bulk_role('reset')
     pump(app, 3)
+
+
+    # ── kurtosis gate through the GUI ──
+    app.s_kurt.set(10)
+    app._run_analysis()
+    pump(app, 60, lambda: not app._busy)
+    pump(app, 2)
+    res2 = app.result
+    n_excluded = sum(1 for c in res2.cells if c.excluded)
+    check('gate slider excludes low-kurtosis cells', n_excluded > 0,
+          f'{n_excluded}/{len(res2.cells)} excluded')
+    check('excluded cells are silent', all(c.role == 'off' for c in res2.cells
+                                           if c.excluded))
+    check('summary reports the gate',
+          'kurtosis' in app.lbl_summary.cget('text'),
+          app.lbl_summary.cget('text').splitlines()[-1])
+
+    # bulk "all" must not resurrect a cell the gate threw out
+    app._bulk_role('all')
+    pump(app, 3)
+    check('bulk select-all respects the gate',
+          all(c.role == 'off' for c in res2.cells if c.excluded))
+    app._bulk_role('invert')
+    pump(app, 3)
+    check('bulk invert respects the gate',
+          all(c.role == 'off' for c in res2.cells if c.excluded))
+
+    app.s_kurt.set(0)
+    app._run_analysis()
+    pump(app, 60, lambda: not app._busy)
+    pump(app, 2)
+    check('opening the gate brings the cells back',
+          not any(c.excluded for c in app.result.cells))
 
     # ── screenshot for the record ──
     shot = os.path.join(os.path.dirname(os.path.abspath(__file__)),

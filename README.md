@@ -35,6 +35,30 @@ are used instead, so the tool also runs standalone.
 ffmpeg is needed to render video and to mux the bounce onto it. Either install
 it normally or rely on `imageio-ffmpeg`, which ships a binary.
 
+## The quality gate
+
+Before anything musical happens, cells are filtered by the **excess kurtosis**
+of their dF/F trace — the standard sparseness measure, and the cheapest honest
+proxy for whether a cell is worth listening to. A cell with clear, isolated
+transients on a quiet baseline is strongly leptokurtic; a flat or
+noise-dominated ROI is not. The threshold defaults to **10** and is a slider in
+the GUI (`--min-kurtosis` on the CLI); **0 turns the gate off**.
+
+The gate runs *before* role assignment, so drums and chord groups only ever
+form among cells that passed, and excluded cells stay out of the bulk
+selection buttons too — "select all" will not resurrect them.
+
+Every run logs the full distribution (min, p5, median, p95, max) whether or
+not cells fail, because the right threshold is recording-dependent and that
+spread is the only way to choose one. If nothing passes, the log suggests a
+value near the median rather than leaving you guessing.
+
+One interaction worth knowing: kurtosis rewards *sparseness*, so a cell that
+fires very densely — including a metronomic one that would make an excellent
+drum — scores low and can be gated out. If your drum candidates vanish when
+you raise the threshold, that is why. Reassign by hand, or run the analysis
+with the gate open and then raise it.
+
 ## How cells become music
 
 ### Drums — cells with a rhythm
@@ -234,13 +258,14 @@ are thresholded from dF/F.
 ## Tests
 
 ```bash
-python tests/test_pipeline.py                    # 82 checks
-xvfb-run -a python tests/test_gui.py             # 35 checks, drives the real GUI
+python tests/test_pipeline.py                    # 95 checks
+xvfb-run -a python tests/test_gui.py             # 41 checks, drives the real GUI
 ```
 
 The suite builds a synthetic recording with known structure planted in it —
 cells cycling at exactly 2.0 / 1.0 / 0.5 s, a correlated trio, a baseline
-ladder, and rate-modulated Poisson cells that are rhythmic but irregular — and
+ladder, rate-modulated Poisson cells that are rhythmic but irregular, sparse
+high-contrast cells and noise-only ROIs spanning the kurtosis range — and
 verifies the analysis recovers all of it: that the tempo vote lands on 120 BPM,
 that pitch spans exactly four octaves and stays in key, that the spectral
 method finds the irregular rhythmic cells the interval method provably misses,

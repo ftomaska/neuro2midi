@@ -19,7 +19,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from neuro2midi import analysis as an          # noqa: E402
 from neuro2midi import av_sync, midi_out, s2p_io  # noqa: E402
-from tests.make_synthetic import CHORD, JITTERED, PERIODIC, RHYTHMIC  # noqa: E402
+from tests.make_synthetic import (CHORD, JITTERED, NOISY, PERIODIC,  # noqa: E402
+                                  RHYTHMIC, SPARSE)
 from tests import make_synthetic                # noqa: E402
 
 PASS, FAIL = [], []
@@ -51,7 +52,7 @@ def main():
     # ── analysis ──
     print('\nANALYSIS')
     res = an.analyse(rec, scale='minor pentatonic', root='A',
-                     log=lambda m: None)
+                     min_kurtosis=0, log=lambda m: None)
     roles = {c.index: c.role for c in res.cells}
 
     drums = {i for i, r in roles.items() if r == 'drum'}
@@ -94,7 +95,7 @@ def main():
     check('the default prominence threshold sits in that gap',
           worst < 3.0 <= best_rhythmic, f'noise peaks at {worst:.2f}x')
 
-    interval_only = an.analyse(rec, drum_method='interval',
+    interval_only = an.analyse(rec, drum_method='interval', min_kurtosis=0,
                                drum_always_suggest=False, log=lambda m: None)
     missed = [i for i in RHYTHMIC
               if interval_only.cells[i].role != 'drum']
@@ -104,11 +105,12 @@ def main():
           f'{[i for i in RHYTHMIC if res.cells[i].prominence >= 3.0]}')
 
     # never leave the user with an empty drum list
-    bare = an.analyse(rec, drum_min_prominence=1e9, log=lambda m: None)
+    bare = an.analyse(rec, drum_min_prominence=1e9, min_kurtosis=0,
+                      log=lambda m: None)
     check('falls back to suggestions when nothing passes',
           sum(1 for c in bare.cells if c.role == 'drum') > 0,
           f'{sum(1 for c in bare.cells if c.role == "drum")} suggested')
-    strict = an.analyse(rec, drum_min_prominence=1e9,
+    strict = an.analyse(rec, drum_min_prominence=1e9, min_kurtosis=0,
                         drum_always_suggest=False, log=lambda m: None)
     check('fallback can be switched off',
           sum(1 for c in strict.cells if c.role == 'drum') == 0)
@@ -156,6 +158,54 @@ def main():
           abs((pf.max() - pf.min()) - 48.0) < 1e-6, f'{pf.max() - pf.min():.2f}')
     check('pitch range is centred on the centre note',
           abs((pf.max() + pf.min()) / 2 - 60) < 1e-6)
+
+
+    # ── kurtosis quality gate ──
+    print('\nKURTOSIS GATE')
+    kurt = an.compute_kurtosis(an._dff(rec.F, 30.0))
+    check('sparse high-contrast cells score high',
+          all(kurt[c] > 15 for c in SPARSE),
+          ', '.join(f'cell {c}: {kurt[c]:.1f}' for c in SPARSE))
+    check('noise-only cells score near zero',
+          all(abs(kurt[c]) < 2 for c in NOISY),
+          ', '.join(f'cell {c}: {kurt[c]:.1f}' for c in NOISY))
+    check('a Gaussian scores ~0 (excess convention)',
+          abs(float(an.compute_kurtosis(
+              np.random.default_rng(1).normal(size=(1, 20000)))[0])) < 0.2)
+    check('Pearson convention is exactly 3 higher',
+          np.allclose(an.compute_kurtosis(rec.F, fisher=False),
+                      an.compute_kurtosis(rec.F, fisher=True) + 3.0))
+
+    gated = an.analyse(rec, min_kurtosis=10.0, log=lambda m: None)
+    passed = {c.index for c in gated.cells if not c.excluded}
+    check('the gate keeps exactly the cells above threshold',
+          passed == {int(i) for i in np.flatnonzero(kurt >= 10.0)},
+          f'{len(passed)} passed')
+    check('sparse cells survive the default threshold',
+          set(SPARSE).issubset(passed))
+    check('noise-only cells are dropped',
+          not (set(NOISY) & passed))
+    check('excluded cells are silenced',
+          all(c.role == 'off' for c in gated.cells if c.excluded))
+    check('excluded cells produce no notes',
+          not any(n.cell in {c.index for c in gated.cells if c.excluded}
+                  for n in an.build_notes(gated, log=lambda m: None)))
+
+    # the gate must run BEFORE roles, so groups only form among good cells
+    check('no chord group contains an excluded cell',
+          all(not gated.cells[i].excluded
+              for g in gated.groups for i in g))
+    check('no drum is an excluded cell',
+          all(not c.excluded for c in gated.cells if c.role == 'drum'))
+
+    open_gate = an.analyse(rec, min_kurtosis=0.0, log=lambda m: None)
+    check('threshold 0 keeps everything',
+          not any(c.excluded for c in open_gate.cells))
+    check('the threshold is tunable, not baked in',
+          sum(1 for c in an.analyse(rec, min_kurtosis=3.0,
+                                    log=lambda m: None).cells
+              if not c.excluded)
+          > sum(1 for c in gated.cells if not c.excluded))
 
     # ── chord voicing ──
     print('\nCHORD VOICING')
