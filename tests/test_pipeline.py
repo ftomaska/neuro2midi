@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from neuro2midi import analysis as an          # noqa: E402
 from neuro2midi import av_sync, midi_out, s2p_io  # noqa: E402
-from tests.make_synthetic import CHORD, JITTERED, PERIODIC  # noqa: E402
+from tests.make_synthetic import CHORD, JITTERED, PERIODIC, RHYTHMIC  # noqa: E402
 from tests import make_synthetic                # noqa: E402
 
 PASS, FAIL = [], []
@@ -69,6 +69,54 @@ def main():
               abs(c.period - period) < 0.15, f'{c.period:.3f}s')
         check(f'cell {cell} folds to 120 BPM', abs(c.bpm - 120.0) < 3.0,
               f'{c.bpm:.1f}')
+
+    # ── the case real data actually looks like ──
+    print('\nSPECTRAL DETECTION (rhythmic but irregular cells)')
+    for cell, f_mod in RHYTHMIC.items():
+        c = res.cells[cell]
+        check(f'cell {cell} spectral peak ≈ {f_mod} Hz',
+              abs(c.peak_freq - f_mod) < 0.08,
+              f'{c.peak_freq:.3f} Hz')
+        check(f'cell {cell} stands above its own noise floor',
+              c.prominence >= 4.0, f'{c.prominence:.2f}x')
+        check(f'cell {cell} is invisible to interval scoring',
+              c.periodicity < 0.3,
+              f'periodicity {c.periodicity:.2f} — would miss the 0.55 bar')
+
+    noise = [c for c in res.cells
+             if c.index not in RHYTHMIC and c.index not in PERIODIC
+             and c.index not in JITTERED and c.index not in CHORD]
+    worst = max(c.prominence for c in noise)
+    best_rhythmic = min(res.cells[i].prominence for i in RHYTHMIC)
+    check('rhythmic cells separate cleanly from noise',
+          best_rhythmic > worst,
+          f'rhythmic >= {best_rhythmic:.2f}x vs noise <= {worst:.2f}x')
+    check('the default prominence threshold sits in that gap',
+          worst < 3.0 <= best_rhythmic, f'noise peaks at {worst:.2f}x')
+
+    interval_only = an.analyse(rec, drum_method='interval',
+                               drum_always_suggest=False, log=lambda m: None)
+    missed = [i for i in RHYTHMIC
+              if interval_only.cells[i].role != 'drum']
+    check('interval method misses them, spectral catches them',
+          len(missed) == len(RHYTHMIC),
+          f'interval missed {missed}, spectral found '
+          f'{[i for i in RHYTHMIC if res.cells[i].prominence >= 3.0]}')
+
+    # never leave the user with an empty drum list
+    bare = an.analyse(rec, drum_min_prominence=1e9, log=lambda m: None)
+    check('falls back to suggestions when nothing passes',
+          sum(1 for c in bare.cells if c.role == 'drum') > 0,
+          f'{sum(1 for c in bare.cells if c.role == "drum")} suggested')
+    strict = an.analyse(rec, drum_min_prominence=1e9,
+                        drum_always_suggest=False, log=lambda m: None)
+    check('fallback can be switched off',
+          sum(1 for c in strict.cells if c.role == 'drum') == 0)
+
+    check('harmonics do not masquerade as the fundamental',
+          all(abs(res.cells[c].peak_freq - 1.0 / p) < 0.05
+              for c, p in PERIODIC.items()),
+          str({c: round(res.cells[c].peak_freq, 3) for c in PERIODIC}))
 
     chord_cells = {i for i, r in roles.items() if r == 'chord'}
     check('correlated trio grouped as a chord',
@@ -209,6 +257,55 @@ def main():
     check('recording-time length accounts for speed',
           abs(meta['length_seconds_recording']
               - meta['length_seconds_audio'] * 2.0) < 0.01)
+
+    # ── blink video ──
+    print('\nBLINK VIDEO')
+    from neuro2midi import video_out
+    vid_out = os.path.join(tmp, 'blink.mp4')
+    vmeta = video_out.render_blink_video(
+        rec, res, vid_out, notes=notes, source='notes', bpm=120.0, speed=2.0,
+        timing='quantised', grid='1/16', tail_seconds=0.0, log=lambda m: None)
+    check('blink video renders', os.path.isfile(vid_out)
+          and os.path.getsize(vid_out) > 1000,
+          f'{os.path.getsize(vid_out) if os.path.isfile(vid_out) else 0} bytes')
+    check('frame rate is fs x speed',
+          abs(vmeta['fps'] - rec.fs * 2.0) < 1e-6, f'{vmeta["fps"]} fps')
+    check('only playing cells are drawn',
+          vmeta['cells_rendered'] == sum(1 for c in res.cells
+                                         if c.role != 'off'),
+          f'{vmeta["cells_rendered"]} cells')
+
+    # the whole point: video length must equal the MIDI's audio length
+    check('video length matches the exported audio length',
+          abs(vmeta['duration_seconds'] - meta['length_seconds_audio']) < 1.0,
+          f'{vmeta["duration_seconds"]:.2f}s video vs '
+          f'{meta["length_seconds_audio"]:.2f}s audio')
+
+    # quantised notes must move the blinks off the raw event times
+    raw = video_out.note_times_recording(
+        notes, bpm=120.0, speed=2.0, timing='realtime')
+    quant = video_out.note_times_recording(
+        notes, bpm=120.0, speed=2.0, timing='quantised', grid='1/16')
+    moved = sum(1 for a, b in zip(raw, quant) if abs(a[0] - b[0]) > 1e-6)
+    check('quantising actually shifts blink times', moved > 0,
+          f'{moved}/{len(raw)} notes moved')
+    check('blink times land back on the recording clock',
+          all(0 <= t <= rec.duration + 2 for t, _, _ in quant))
+
+    ev_out = os.path.join(tmp, 'blink_events.mp4')
+    emeta = video_out.render_blink_video(
+        rec, res, ev_out, source='events', speed=2.0, tail_seconds=0.0,
+        log=lambda m: None)
+    check('event-driven mode also renders', os.path.isfile(ev_out))
+    check('event mode blinks on calcium events, not notes',
+          emeta['blinks'] != vmeta['blinks'],
+          f'{emeta["blinks"]} events vs {vmeta["blinks"]} notes')
+
+    if ffmpeg_probe := av_sync.find_ffmpeg():
+        probed = av_sync.probe_duration(vid_out, ffmpeg_probe)
+        check('rendered video probes at the expected duration',
+              probed and abs(probed - vmeta['duration_seconds']) < 0.5,
+              f'{probed:.2f}s')
 
     # ── A/V sync ──
     print('\nA/V SYNC')

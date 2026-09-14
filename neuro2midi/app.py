@@ -9,7 +9,6 @@ lay the bounce back over the imaging video.
 
 from __future__ import annotations
 
-import colorsys
 import os
 import queue
 import threading
@@ -21,7 +20,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import analysis as an
-from . import av_sync, midi_out
+from . import av_sync, colours, midi_out, video_out
 from . import s2p_io
 from .theme import (ACCENT, ACCENT2, BORDER, BTN_PRIMARY_ABG, BTN_PRIMARY_BG,
                     BTN_PRIMARY_FG, BTN_SECONDARY_ABG, BTN_SECONDARY_BG,
@@ -39,22 +38,7 @@ except Exception:
 ROLES = ('off', 'drum', 'chord', 'melody')
 
 
-def _hex(rgb):
-    r, g, b = (int(np.clip(v, 0, 255)) for v in rgb)
-    return f'#{r:02x}{g:02x}{b:02x}'
-
-
-def _pitch_colour(pitch, lo, hi):
-    """Green (low) → cyan → blue (high); mirrors the melodic register."""
-    f = 0.0 if hi <= lo else float(np.clip((pitch - lo) / (hi - lo), 0, 1))
-    h = 0.42 + 0.22 * f          # 0.42 green-ish → 0.64 blue
-    r, g, b = colorsys.hsv_to_rgb(h, 0.75, 1.0)
-    return (r * 255, g * 255, b * 255)
-
-
-def _group_colour(g):
-    r, g_, b = colorsys.hsv_to_rgb((0.08 + 0.37 * g) % 1.0, 0.72, 1.0)
-    return (r * 255, g_ * 255, b * 255)
+_hex = colours.hex_of
 
 
 class App(tk.Tk):
@@ -194,8 +178,28 @@ class App(tk.Tk):
         SectionLabel(f, '3 · drums (periodic cells)').pack(**pad)
         self.v_drums = tk.BooleanVar(value=True)
         self._check(f, 'detect percussion cells', self.v_drums).pack(**pad)
-        self.s_period = SliderRow(f, 'min periodicity', 0.2, 0.95, 0.55)
+        mrow2 = tk.Frame(f, bg=PANEL_BG)
+        mrow2.pack(**pad)
+        tk.Label(mrow2, text='rank by', bg=PANEL_BG, fg=TEXT,
+                 font=LBL_FONT).pack(side='left')
+        self.v_drummethod = tk.StringVar(value='spectral')
+        ttk.Combobox(mrow2, textvariable=self.v_drummethod, width=18,
+                     state='readonly',
+                     values=['spectral', 'interval']).pack(side='right')
+        tk.Label(f, text='"spectral" ranks cells by how far their strongest '
+                         'FFT peak stands above their own noise floor — the '
+                         'one that works on real, irregular data.',
+                 bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
+                 justify='left', wraplength=326).pack(**pad)
+        self.s_prom = SliderRow(f, 'min peak prominence', 1.0, 20.0, 3.0,
+                                resolution=0.1)
+        self.s_prom.pack(**pad)
+        self.s_period = SliderRow(f, 'min periodicity (interval)',
+                                  0.2, 0.95, 0.55)
         self.s_period.pack(**pad)
+        self.v_alwayssuggest = tk.BooleanVar(value=True)
+        self._check(f, 'always suggest the top cells if none pass',
+                    self.v_alwayssuggest).pack(**pad)
         self.p_maxdrum = ParamRow(f, 'max drum cells', '6', width=8)
         self.p_maxdrum.pack(**pad)
         brow = tk.Frame(f, bg=PANEL_BG)
@@ -297,8 +301,43 @@ class App(tk.Tk):
                   command=self._export_midi).pack(fill='x', padx=12,
                                                   pady=(4, 10))
 
-        # ── 8. video sync ──
-        SectionLabel(f, '8 · sync ableton bounce to video').pack(**pad)
+        # ── 8. render the blink video ──
+        SectionLabel(f, '8 · render blink video').pack(**pad)
+        vrow2 = tk.Frame(f, bg=PANEL_BG)
+        vrow2.pack(**pad)
+        tk.Label(vrow2, text='blink on', bg=PANEL_BG, fg=TEXT,
+                 font=LBL_FONT).pack(side='left')
+        self.v_blinksrc = tk.StringVar(value='notes')
+        ttk.Combobox(vrow2, textvariable=self.v_blinksrc, width=18,
+                     state='readonly',
+                     values=['notes', 'events']).pack(side='right')
+        tk.Label(f, text='"notes" follows the exported MIDI, so the blinks '
+                         'land exactly where you hear them. "events" follows '
+                         'the raw calcium activity.',
+                 bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
+                 justify='left', wraplength=326).pack(**pad)
+        trow2 = tk.Frame(f, bg=PANEL_BG)
+        trow2.pack(**pad)
+        self.p_taurise = ParamRow(trow2, 'τ rise', '0.08', width=5)
+        self.p_taurise.pack(side='left', expand=True, fill='x')
+        self.p_taudecay = ParamRow(trow2, 'decay', '0.55', width=5)
+        self.p_taudecay.pack(side='left', expand=True, fill='x', padx=(8, 0))
+        self.s_gain = SliderRow(f, 'brightness', 0.2, 4.0, 1.0)
+        self.s_gain.pack(**pad)
+        self.v_showoff = tk.BooleanVar(value=True)
+        self._check(f, 'show non-playing cells faintly',
+                    self.v_showoff).pack(**pad)
+        self.p_tail = ParamRow(f, 'tail (s)', '1.5', width=8)
+        self.p_tail.pack(**pad)
+        self.prog = ttk.Progressbar(f, mode='determinate', maximum=100)
+        self.prog.pack(fill='x', padx=12, pady=(2, 2))
+        mk_button(f, '🎥  Render video', BTN_SECONDARY_BG, BTN_SECONDARY_FG,
+                  BTN_SECONDARY_ABG, font=('Helvetica', 11, 'bold'),
+                  command=self._render_video).pack(fill='x', padx=12,
+                                                   pady=(2, 10))
+
+        # ── 9. video sync ──
+        SectionLabel(f, '9 · sync ableton bounce to video').pack(**pad)
         self.row_video = FileRow(f, 'imaging video',
                                  [('Video', '*.mp4 *.mov *.avi *.mkv'),
                                   ('All', '*.*')],
@@ -496,6 +535,9 @@ class App(tk.Tk):
             scale=self.v_scale.get(), root=self.v_root.get(),
             threshold=self.s_thresh.get(),
             periodicity=self.s_period.get(),
+            drum_method=self.v_drummethod.get(),
+            prominence=self.s_prom.get(),
+            always_suggest=self.v_alwayssuggest.get(),
             max_drums=self.p_maxdrum.get_int(6) or 6,
             bpm_lo=self.p_bpmlo.get_float(70) or 70,
             bpm_hi=self.p_bpmhi.get_float(160) or 160,
@@ -519,6 +561,12 @@ class App(tk.Tk):
             gain=self.p_gain.get_float(0.0) or 0.0,
             fit=self.v_fit.get(), stretch=self.v_stretch.get(),
             fade=self.p_fade.get_float(0.0) or 0.0,
+            blink_source=self.v_blinksrc.get(),
+            tau_rise=self.p_taurise.get_float(0.08) or 0.08,
+            tau_decay=self.p_taudecay.get_float(0.55) or 0.55,
+            vgain=self.s_gain.get(),
+            show_inactive=self.v_showoff.get(),
+            tail=self.p_tail.get_float(1.5) or 0.0,
         )
 
     # ── loading ──────────────────────────────────────────────────────────────
@@ -594,13 +642,7 @@ class App(tk.Tk):
     # ── canvas drawing ───────────────────────────────────────────────────────
 
     def _cell_colour(self, c, plo, phi):
-        if c.role == 'drum':
-            return (240, 168, 74)
-        if c.role == 'chord':
-            return _group_colour(max(0, c.group))
-        if c.role == 'melody':
-            return _pitch_colour(c.pitch, plo, phi)
-        return (74, 80, 100)
+        return colours.cell_colour(c, plo, phi)
 
     def _overlay_rgb(self):
         if self._base_rgb is None:
@@ -614,8 +656,7 @@ class App(tk.Tk):
                                  np.array([74, 80, 100])).astype(np.uint8)
             return rgb
 
-        pitches = [c.pitch for c in self.result.cells if c.role == 'melody']
-        plo, phi = (min(pitches), max(pitches)) if pitches else (48, 84)
+        plo, phi = colours.melodic_pitch_range(self.result.cells)
         for c in self.result.cells:
             pix = self._cell_pix[c.index] if c.index < len(self._cell_pix) else None
             if pix is None or not len(pix):
@@ -675,6 +716,8 @@ class App(tk.Tk):
             f'baseline  {c.baseline:,.1f}',
             f'events    {c.n_events}  ({c.rate:.2f}/s)',
             f'period    {c.period:.2f}s → {c.bpm:.1f} BPM',
+            f'fft peak  {c.peak_freq:.3f} Hz',
+            f'prominence {c.prominence:.2f}×',
             f'periodic. {c.periodicity:.2f}',
         ]
         if c.group >= 0:
@@ -728,7 +771,10 @@ class App(tk.Tk):
             invert_pitch=opts['invert'],
             scale=opts['scale'], root=opts['root'],
             spks_threshold=opts['threshold'],
+            drum_method=opts['drum_method'],
             drum_min_periodicity=opts['periodicity'],
+            drum_min_prominence=opts['prominence'],
+            drum_always_suggest=opts['always_suggest'],
             max_drums=opts['max_drums'],
             bpm_lo=opts['bpm_lo'], bpm_hi=opts['bpm_hi'],
             corr_r_min=opts['corr'], corr_max_size=opts['chord_size'],
@@ -828,7 +874,14 @@ class App(tk.Tk):
                    f'{len(live_groups)} chord group(s)']
         for c in sorted((c for c in res.cells if c.role == 'drum'),
                         key=lambda c: -c.period):
-            summary.append(f'  {c.drum_name:<11}{c.bpm:6.1f} BPM')
+            summary.append(f'  {c.drum_name:<10}{c.bpm:6.1f} BPM '
+                           f'{c.prominence:5.1f}×')
+        ranked = sorted(res.cells, key=lambda c: -c.prominence)[:5]
+        if ranked and ranked[0].prominence > 0:
+            summary.append('most rhythmic:')
+            for c in ranked:
+                summary.append(f'  cell {c.index:<4}{c.prominence:5.1f}× '
+                               f'{c.bpm:6.1f} BPM')
         if res.bpm_candidates:
             alts = ', '.join(f'{b:.0f}' for b, _ in res.bpm_candidates[1:4])
             if alts:
@@ -974,6 +1027,55 @@ class App(tk.Tk):
                       f'at {self.meta["bpm"]:.1f} BPM, start at bar 1.', 'info')
 
         self._thread(job)
+
+    # ── render the blink video ───────────────────────────────────────────────
+
+    def _render_video(self):
+        if self.result is None:
+            messagebox.showwarning('Nothing to render', 'Run Analyse first.')
+            return
+        if self.rec is None or self.rec.mean_img is None:
+            messagebox.showwarning('No mean projection',
+                                   'ops.npy has no mean image to draw on.')
+            return
+        opts = self._gather()
+        self._rebuild_notes(opts)
+        if opts['blink_source'] == 'notes' and not self.notes:
+            messagebox.showwarning('Nothing to render',
+                                   'No notes — select some cells first.')
+            return
+        out = filedialog.asksaveasfilename(
+            title='Save blink video', defaultextension='.mp4',
+            initialfile='neuro2midi_blink.mp4',
+            initialdir=str(Path(self._default_out('.mp4')).parent),
+            filetypes=[('MP4', '*.mp4')])
+        if not out:
+            return
+        notes = list(self.notes)
+
+        def job():
+            self._log('── rendering blink video', 'info')
+            video_out.render_blink_video(
+                self.rec, self.result, out, notes=notes,
+                source=opts['blink_source'],
+                bpm=opts['bpm'], speed=opts['speed'],
+                timing=opts['timing'], grid=opts['grid'],
+                strength=opts['strength'], swing=opts['swing'],
+                tau_rise=opts['tau_rise'], tau_decay=opts['tau_decay'],
+                gain=opts['vgain'], show_inactive=opts['show_inactive'],
+                tail_seconds=opts['tail'],
+                progress_cb=self._progress,
+                log=lambda m: self._log('  ' + m))
+            self._log(f'video ready → {out}', 'ok')
+            # hand it straight to the sync panel
+            self._ui(lambda: self.row_video.var.set(out))
+            self._ui(lambda: self.row_video.set_status('ok'))
+            self._ui(lambda: self.prog.config(value=0))
+
+        self._thread(job)
+
+    def _progress(self, frac, msg):
+        self._ui(lambda: self.prog.config(value=100 * float(frac)))
 
     # ── video sync ───────────────────────────────────────────────────────────
 

@@ -44,8 +44,17 @@ def build_parser() -> argparse.ArgumentParser:
     g = p.add_argument_group('roles')
     g.add_argument('--threshold', type=float, default=0.15,
                    help='spks event threshold (fraction of each cell peak)')
+    g.add_argument('--drum-method', default='spectral',
+                   choices=['spectral', 'interval'],
+                   help='rank drum candidates by FFT peak prominence '
+                        '(default) or interval regularity')
+    g.add_argument('--prominence', type=float, default=3.0,
+                   help='min spectral peak prominence for a drum cell')
     g.add_argument('--periodicity', type=float, default=0.55,
-                   help='min periodicity for a cell to become a drum')
+                   help='min interval regularity (--drum-method interval)')
+    g.add_argument('--no-suggest', action='store_true',
+                   help='return no drums rather than falling back to the '
+                        'top-ranked cells when none pass')
     g.add_argument('--max-drums', type=int, default=6)
     g.add_argument('--bpm-window', nargs=2, type=float, default=[70.0, 160.0])
     g.add_argument('--corr', type=float, default=0.5,
@@ -69,6 +78,20 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument('--merge', type=float, default=0.3)
     g.add_argument('--no-spread', action='store_true',
                    help='do not lift chord voices that land on the same pitch')
+
+    g = p.add_argument_group('blink video')
+    g.add_argument('--render-video', metavar='OUT.mp4',
+                   help='render the playing cells blinking over the mean '
+                        'projection')
+    g.add_argument('--blink-source', default='notes',
+                   choices=['notes', 'events'],
+                   help='blink on the exported notes (locked to the music) '
+                        'or on raw calcium events')
+    g.add_argument('--tau-rise', type=float, default=0.08)
+    g.add_argument('--tau-decay', type=float, default=0.55)
+    g.add_argument('--brightness', type=float, default=1.0)
+    g.add_argument('--hide-inactive', action='store_true')
+    g.add_argument('--tail', type=float, default=1.5)
 
     g = p.add_argument_group('video sync')
     g.add_argument('--mux', action='store_true', help='mux audio onto video')
@@ -115,7 +138,11 @@ def main(argv=None) -> int:
         pitch_p_hi=args.pitch_hi, center_note=args.center,
         octaves=args.octaves, invert_pitch=args.invert,
         scale=args.scale, root=args.root, spks_threshold=args.threshold,
-        drum_min_periodicity=args.periodicity, max_drums=args.max_drums,
+        drum_method=args.drum_method,
+        drum_min_periodicity=args.periodicity,
+        drum_min_prominence=args.prominence,
+        drum_always_suggest=not args.no_suggest,
+        max_drums=args.max_drums,
         bpm_lo=args.bpm_window[0], bpm_hi=args.bpm_window[1],
         corr_r_min=args.corr, corr_max_size=args.chord_size,
         enable_drums=not args.no_drums, enable_chords=not args.no_chords,
@@ -130,6 +157,18 @@ def main(argv=None) -> int:
                         grid=args.grid, strength=args.strength,
                         swing=args.swing, speed=args.speed,
                         track_mode=args.tracks, cells=result.cells, log=log)
+
+    if args.render_video:
+        from . import video_out
+        video_out.render_blink_video(
+            rec, result, args.render_video, notes=notes,
+            source=args.blink_source,
+            bpm=args.bpm or result.bpm_suggested, speed=args.speed,
+            timing='realtime' if args.realtime else 'quantised',
+            grid=args.grid, strength=args.strength, swing=args.swing,
+            tau_rise=args.tau_rise, tau_decay=args.tau_decay,
+            gain=args.brightness, show_inactive=not args.hide_inactive,
+            tail_seconds=args.tail, log=log)
     return 0
 
 

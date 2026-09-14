@@ -32,23 +32,41 @@ your `PYTHONPATH`) and it will reuse that file's loaders directly — the same
 blink tool works here. If it is not importable, equivalent loaders built in
 are used instead, so the tool also runs standalone.
 
-ffmpeg is needed only for the video-sync step. Either install it normally or
-`pip install imageio-ffmpeg`, which ships a binary.
+ffmpeg is needed to render video and to mux the bounce onto it. Either install
+it normally or rely on `imageio-ffmpeg`, which ships a binary.
 
 ## How cells become music
 
-### Drums — cells with a steady cycle
+### Drums — cells with a rhythm
 
-Every cell's event train is scored for rhythm two ways: how regular its
-inter-event intervals are, and how strong the autocorrelation peak is near that
-interval. Cells that clear the periodicity threshold become percussion.
+Cells are ranked by **spectral peak prominence**: the power spectrum of the
+event train (Welch's method, so one lucky burst can't manufacture a peak),
+with the tallest peak measured against the *median* power in the same band.
+That ratio is scale-free, so it compares fairly across cells firing at wildly
+different rates. Flat noise sits near 1×; a cell with real rhythm runs to 8×
+and beyond.
 
-Their cycle period is converted to a tempo and octave-folded into a musical
-window (70–160 BPM by default), so a cell firing every 2 seconds and one firing
-every 0.5 seconds both read as 120 BPM. Those folded tempi vote — weighted by
-how convincing each cell's rhythm is — and the winner is proposed as the project
-tempo. The slowest-cycling drum cell gets the kick, the fastest gets the hats,
-with snare and toms in between.
+This matters because real calcium activity is nowhere near metronomic. A cell
+whose firing rate is genuinely modulated at 1 Hz can easily have an inter-event
+interval CV so high that any regularity score reads ~0.1 — invisible — while
+its spectrum shows an unmistakable 8× peak at exactly 1 Hz. Ranking on the
+spectrum finds those cells; scoring on intervals does not. The older
+interval-regularity method is still available as `interval` if you want it.
+
+Because a repeating event puts equal power at *every* harmonic of its rate, the
+tallest bin is often 2f or 3f. The lowest peak within half the height of the
+tallest is taken as the fundamental, so a cell firing every 2 s is not reported
+as a 0.4 s cycle.
+
+That cycle is converted to a tempo and octave-folded into a musical window
+(70–160 BPM by default), so a cell firing every 2 seconds and one every 0.5
+seconds both read as 120 BPM. The folded tempi vote, weighted by prominence,
+and the winner is proposed as the project tempo. The slowest-cycling drum cell
+gets the kick, the fastest the hats, with snare and toms between.
+
+If nothing clears the threshold, the top-ranked cells are offered anyway and
+the log says they're weak — an empty drum list is never a useful answer. Turn
+that off with `--no-suggest` if you'd rather have nothing.
 
 ### Chords — cells that fire together
 
@@ -120,9 +138,32 @@ Every export writes a `.json` sidecar next to the `.mid` recording the tempo,
 grid, speed factor, expected audio length and the full cell→note map. The sync
 step reads it to check your bounce before muxing.
 
+## Rendering the video
+
+Panel 8 renders the playing cells blinking over the mean projection, the way
+roi-blink-overlay does — with two differences. Only cells that are actually
+playing appear, each in the colour of the part it plays (orange drums, one hue
+per chord group, melody on a green-to-blue ramp following pitch), with the
+silent cells left as faint grey outlines for anatomical context. And the blinks
+can be driven by the **exported notes** rather than the raw calcium events.
+
+That second one is the whole game. Once you quantise, the notes no longer sit
+where the calcium events were — in a typical export two thirds of them move.
+A video blinking on raw events would visibly drift against the music within a
+few bars. Driving both from the same note list keeps them locked: what pops on
+screen is exactly what you hear. Switch to `events` when you want the video to
+be true to the recording instead of to the music.
+
+Frame rate is `fs × playback_speed`, the same factor the MIDI export uses, so
+the video and the bounce come out the same length by construction. τ rise and
+decay shape the blink envelope, brightness scales it, and the tail adds a
+moment at the end for the last transient to fade rather than cutting hard.
+
+Render, and the file is handed straight to the sync panel below.
+
 ## Syncing the bounce to video
 
-Point panel 8 at the imaging video and the Ableton bounce.
+Point panel 9 at the imaging video and the Ableton bounce.
 
 **Check** compares the bounce against what the export predicted and warns if
 the durations disagree — almost always a sign the Ableton project is at the
@@ -153,9 +194,12 @@ updates as you change grid, swing, tempo or roles.
 The GUI is optional. Everything is scriptable:
 
 ```bash
+# analyse, export MIDI, and render the matching blink video in one pass
 python -m neuro2midi --cli /path/to/suite2p/plane0 -o session.mid \
-    --scale "minor pentatonic" --root A --speed 2 --grid 1/16
+    --scale "minor pentatonic" --root A --speed 2 --grid 1/16 \
+    --render-video blink.mp4
 
+# after bouncing from Ableton, lay the audio back over it
 python -m neuro2midi --cli --mux --video blink.mp4 --audio bounce.wav \
     --midi session.mid -o synced.mp4
 ```
@@ -190,13 +234,16 @@ are thresholded from dF/F.
 ## Tests
 
 ```bash
-python tests/test_pipeline.py                    # 61 checks
-xvfb-run -a python tests/test_gui.py             # 33 checks, drives the real GUI
+python tests/test_pipeline.py                    # 82 checks
+xvfb-run -a python tests/test_gui.py             # 35 checks, drives the real GUI
 ```
 
 The suite builds a synthetic recording with known structure planted in it —
 cells cycling at exactly 2.0 / 1.0 / 0.5 s, a correlated trio, a baseline
-ladder — and verifies the analysis recovers all of it, that the tempo vote
-lands on 120 BPM, that pitch spans exactly four octaves and stays in key, and
-that the MIDI we write is parsed identically by `mido`. The A/V tests generate
-real clips with ffmpeg and mux them.
+ladder, and rate-modulated Poisson cells that are rhythmic but irregular — and
+verifies the analysis recovers all of it: that the tempo vote lands on 120 BPM,
+that pitch spans exactly four octaves and stays in key, that the spectral
+method finds the irregular rhythmic cells the interval method provably misses,
+and that the MIDI we write is parsed identically by `mido`. The video tests
+render real MP4s and check the blink timing lands back on the recording clock;
+the A/V tests generate clips with ffmpeg and mux them.

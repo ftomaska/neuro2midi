@@ -78,8 +78,15 @@ class CellInfo:
     rate: float = 0.0          # events / second
     period: float = 0.0        # seconds, dominant cycle
     bpm: float = 0.0           # period folded into the musical tempo window
-    periodicity: float = 0.0   # 0..1 confidence
+    periodicity: float = 0.0   # 0..1 confidence (interval-based)
     regularity: float = 0.0
+    peak_freq: float = 0.0     # Hz, dominant spectral peak
+    prominence: float = 0.0    # spectral peak power / median band power
+
+    @property
+    def rhythm_score(self) -> float:
+        """Whichever measure drum detection was asked to rank on."""
+        return self.prominence if self.prominence else self.periodicity
 
     role: str = 'melody'       # 'off' | 'drum' | 'chord' | 'melody'
     auto_role: str = 'melody'  # what the analysis proposed, before hand edits
@@ -213,6 +220,73 @@ def _autocorr(x: np.ndarray) -> np.ndarray:
     if ac[0] <= 0:
         return np.zeros_like(ac)
     return ac / ac[0]
+
+
+def spectral_peak(times: np.ndarray, duration: float, fs: float,
+                  f_lo: float = 0.03, f_hi: float | None = None,
+                  min_events: int = 4) -> tuple[float, float]:
+    """
+    Dominant rhythm by power spectrum. Returns (peak_frequency_hz, prominence).
+
+    Real calcium events are nowhere near regular enough for an interval-based
+    regularity score to fire, but a cell that tends to recur at some rate still
+    puts a bump in its power spectrum. Welch's method averages that estimate
+    over overlapping windows so one lucky burst cannot create a peak.
+
+    `prominence` is the peak's power divided by the MEDIAN power in the search
+    band — a scale-free contrast ratio, so it is comparable across cells with
+    wildly different event counts. Flat noise sits near 1; a clear rhythm runs
+    to 10 and beyond.
+    """
+    from scipy.signal import welch
+
+    t = np.asarray(times, dtype=np.float64)
+    t = t[np.isfinite(t)]
+    if len(t) < min_events or duration <= 0 or fs <= 0:
+        return 0.0, 0.0
+
+    n_bins = max(16, int(np.ceil(duration * fs)))
+    counts, _ = np.histogram(t, bins=n_bins, range=(0.0, duration))
+    counts = counts.astype(np.float64)
+    if counts.sum() <= 0:
+        return 0.0, 0.0
+
+    # ~20 s windows, power-of-two, but never longer than the recording
+    nperseg = int(min(n_bins, max(256, 2 ** int(np.ceil(np.log2(max(8, fs * 20)))))))
+    nperseg = max(16, min(nperseg, n_bins))
+    try:
+        freqs, power = welch(counts, fs=fs, nperseg=nperseg,
+                             detrend='constant', scaling='spectrum')
+    except Exception:
+        return 0.0, 0.0
+
+    if f_hi is None:
+        f_hi = min(5.0, 0.45 * fs)
+    band = (freqs >= f_lo) & (freqs <= f_hi) & (power > 0)
+    if band.sum() < 4:
+        return 0.0, 0.0
+
+    fb, pb = freqs[band], power[band]
+    backdrop = float(np.median(pb))
+    if backdrop <= 0:
+        return 0.0, 0.0
+
+    # A repeating event puts equal power at every harmonic of its rate, so the
+    # tallest bin is often 2f or 3f rather than f itself — which would report a
+    # cell firing every 2 s as a 0.4 s cycle. Take the LOWEST peak that is
+    # within half the height of the tallest: that is the fundamental.
+    pmax = float(pb.max())
+    try:
+        from scipy.signal import find_peaks
+        idx, _ = find_peaks(pb)
+    except Exception:
+        idx = np.array([], dtype=int)
+    if len(idx) == 0:
+        idx = np.array([int(np.argmax(pb))])
+
+    strong = [i for i in idx if pb[i] >= 0.5 * pmax]
+    k = int(min(strong)) if strong else int(np.argmax(pb))
+    return float(fb[k]), float(pb[k] / backdrop)
 
 
 def fold_bpm(bpm: float, lo: float = 70.0, hi: float = 160.0) -> float:
@@ -373,7 +447,10 @@ def analyse(rec, *,
             invert_pitch: bool = False,
             scale: str = 'chromatic', root: str = 'C',
             spks_threshold: float = 0.15,
+            drum_method: str = 'spectral',       # 'spectral' | 'interval'
             drum_min_periodicity: float = 0.55,
+            drum_min_prominence: float = 3.0,
+            drum_always_suggest: bool = True,
             drum_min_events: int = 6,
             max_drums: int = 6,
             bpm_lo: float = 70.0, bpm_hi: float = 160.0,
@@ -422,7 +499,13 @@ def analyse(rec, *,
     for i in range(n):
         period, bpm, score, reg = analyse_periodicity(
             events[i], duration, fs, drum_min_events, bpm_lo, bpm_hi)
+        pk_f, prom = spectral_peak(events[i], duration, fs)
+        if drum_method == 'spectral' and pk_f > 0:
+            # the spectrum, not the interval statistics, defines the cycle
+            period = 1.0 / pk_f
+            bpm = fold_bpm(60.0 * pk_f, bpm_lo, bpm_hi)
         cells.append(CellInfo(
+            peak_freq=pk_f, prominence=prom,
             index=i,
             roi_id=int(rec.cell_ids[i]) if rec.cell_ids is not None else i,
             centroid=(float(cents[i][0]), float(cents[i][1])),
@@ -437,27 +520,59 @@ def analyse(rec, *,
     # ── drums: the most convincingly periodic cells ──
     drum_idx = []
     if enable_drums:
-        ranked = sorted(
-            (c for c in cells
-             if c.periodicity >= drum_min_periodicity
-             and c.n_events >= drum_min_events and c.bpm > 0),
-            key=lambda c: -c.periodicity)[:max_drums]
+        spectral = drum_method == 'spectral'
+        eligible = [c for c in cells
+                    if c.n_events >= drum_min_events and c.bpm > 0]
+        if spectral:
+            eligible.sort(key=lambda c: -c.prominence)
+            passing = [c for c in eligible
+                       if c.prominence >= drum_min_prominence]
+            bar = f'prominence >= {drum_min_prominence:.1f}'
+        else:
+            eligible.sort(key=lambda c: -c.periodicity)
+            passing = [c for c in eligible
+                       if c.periodicity >= drum_min_periodicity]
+            bar = f'periodicity >= {drum_min_periodicity:.2f}'
+
+        ranked = passing[:max_drums]
+        # Real recordings are rarely metronomic, so rather than returning
+        # nothing when the bar is not met, fall back to the best-ranked cells
+        # and say plainly that they are weak.
+        weak = False
+        if not ranked and drum_always_suggest and eligible:
+            ranked = eligible[:min(3, max_drums)]
+            weak = True
+
         # slowest cycle gets the kick, fastest gets the hats
         ranked.sort(key=lambda c: -c.period)
         for slot, c in enumerate(ranked):
             c.role = 'drum'
             c.drum_note, c.drum_name = DRUM_KIT[slot % len(DRUM_KIT)]
             drum_idx.append(c.index)
-        log(f'drums: {len(drum_idx)} periodic cells '
-            f'(periodicity >= {drum_min_periodicity:.2f})')
+
+        if weak:
+            best = max((c.prominence if spectral else c.periodicity)
+                       for c in ranked)
+            log(f'drums: nothing cleared {bar} — suggesting the '
+                f'{len(drum_idx)} most rhythmic cells anyway '
+                f'(best {"prominence" if spectral else "periodicity"} '
+                f'{best:.2f}). Lower the threshold or reassign by hand.')
+        else:
+            log(f'drums: {len(drum_idx)} cells by '
+                f'{"spectral peak" if spectral else "interval regularity"} '
+                f'({bar})')
+
+    def _weight(c):
+        return c.prominence if drum_method == 'spectral' else c.periodicity
 
     bpm_suggested, bpm_cands = suggest_bpm(
         [cells[i].bpm for i in drum_idx],
-        [cells[i].periodicity for i in drum_idx], bpm_lo, bpm_hi)
+        [_weight(cells[i]) for i in drum_idx], bpm_lo, bpm_hi)
     if not drum_idx:
         # fall back to a tempo vote from every cell that shows any rhythm
-        votes = [(c.bpm, c.periodicity) for c in cells
-                 if c.bpm > 0 and c.periodicity > 0.2]
+        floor = 1.5 if drum_method == 'spectral' else 0.2
+        votes = [(c.bpm, _weight(c)) for c in cells
+                 if c.bpm > 0 and _weight(c) > floor]
         if votes:
             bpm_suggested, bpm_cands = suggest_bpm(
                 [v[0] for v in votes], [v[1] for v in votes], bpm_lo, bpm_hi)

@@ -25,6 +25,11 @@ PERIODIC = {0: 2.0, 1: 1.0, 2: 0.5}
 JITTERED = {20: 1.5, 21: 0.75}
 CHORD = [10, 11, 12]
 
+# Rate-modulated Poisson cells: rhythmic in the spectrum but with wildly
+# irregular intervals, the way real calcium data actually behaves. These are
+# the cells interval-regularity scoring misses and the FFT should find.
+RHYTHMIC = {30: 1.0, 31: 0.6}      # cell -> modulation frequency in Hz
+
 
 def main(out_dir):
     rng = np.random.default_rng(7)
@@ -52,9 +57,17 @@ def main(out_dir):
     for cell in CHORD:
         stamp(cell, burst + rng.normal(0, 1.5, len(burst)))
 
+    # rhythmic but irregular: inhomogeneous Poisson, rate modulated at f Hz
+    t_s = np.arange(N_FRAMES) / FS
+    for cell, f_mod in RHYTHMIC.items():
+        rate = 0.11 * (1.0 + 0.95 * np.sin(2 * np.pi * f_mod * t_s))
+        frames = np.flatnonzero(rng.random(N_FRAMES) < np.clip(rate, 0, 1))
+        stamp(cell, frames)
+
     # everything else: Poisson
     others = [i for i in range(N_CELLS)
-              if i not in PERIODIC and i not in JITTERED and i not in CHORD]
+              if i not in PERIODIC and i not in JITTERED and i not in CHORD
+              and i not in RHYTHMIC]
     for cell in others:
         n = rng.integers(25, 90)
         stamp(cell, rng.choice(N_FRAMES, n, replace=False))
@@ -109,6 +122,7 @@ def main(out_dir):
     print(f'  {N_CELLS} cells ({int(iscell[:, 0].sum())} pass iscell), '
           f'{N_FRAMES} frames @ {FS} Hz = {N_FRAMES / FS:.0f}s')
     print(f'  periodic: {PERIODIC}  jittered: {JITTERED}  chord: {CHORD}')
+    print(f'  rhythmic-but-irregular: {RHYTHMIC}')
 
 
 if __name__ == '__main__':
