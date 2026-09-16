@@ -193,11 +193,17 @@ step reads it to check your bounce before muxing.
 
 ## Rendering the video
 
-Panel 8 offers two looks. **`ripple`** sends concentric wavefronts out from
-each firing cell, like a pebble dropped in a pond: bigger events make brighter
-waves that travel further, each in its part's colour, so overlapping cells
-interfere the way real ripples do. **`blink`** is the roi-blink-overlay look —
-the ROI itself glowing. **`both`** draws the glow inside the expanding rings.
+Panel 8 offers three looks, and **`both`** is the default: the ROI masks
+glow as each cell fires *and* concentric wavefronts travel out from them, like
+a pebble dropped in a pond. Bigger events make brighter waves that reach
+further, each in its part's colour, so overlapping cells interfere the way real
+ripples do. `blink` is the roi-blink-overlay look alone; `ripple` is the rings
+alone.
+
+The waves default to 65 px/s and **0.55 opacity** so they stay a background
+texture — the blinking masks tell you which cell fired, the ripples carry the
+motion without competing for attention. Both are sliders; push the opacity up
+if you want the rings to dominate.
 
 Rings are drawn as **hairline vector strokes** by default — a triangular
 anti-aliased kernel about a pixel wide, crisp at the crest and gone within a
@@ -206,8 +212,8 @@ washed toward white by 0.3, which keeps the hue readable while leaving the
 strokes pale; past about 0.5 the hue disappears entirely and everything turns
 white, so the slider is worth nudging rather than pushing.
 
-Wave speed, ring spacing, ring count, thickness, fade, wash and reach are all
-controls. Internally each cell's neighbourhood is stored once in distance
+Wave speed, ring spacing, ring count, thickness, fade, wash, opacity and reach
+are all controls. Internally each cell's neighbourhood is stored once in distance
 order, so a frame only touches the thin annulus a wavefront actually occupies
 rather than its whole bounding box — about four times faster than the obvious
 implementation.
@@ -323,7 +329,7 @@ are thresholded from dF/F.
 ## Tests
 
 ```bash
-python tests/test_pipeline.py                    # 140 checks
+python tests/test_pipeline.py                    # 147 checks
 xvfb-run -a python tests/test_gui.py             # 41 checks, drives the real GUI
 ```
 

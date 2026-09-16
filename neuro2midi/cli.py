@@ -106,10 +106,10 @@ def build_parser() -> argparse.ArgumentParser:
                    choices=['notes', 'events'],
                    help='blink on the exported notes (locked to the music) '
                         'or on raw calcium events')
-    g.add_argument('--style', default='ripple',
+    g.add_argument('--style', default='both',
                    choices=['blink', 'ripple', 'both'],
-                   help='ROI glow, pond ripples, or both (default ripple)')
-    g.add_argument('--ripple-speed', type=float, default=95.0)
+                   help='ROI glow, pond ripples, or both (default both)')
+    g.add_argument('--ripple-speed', type=float, default=65.0)
     g.add_argument('--ripple-wavelength', type=float, default=20.0)
     g.add_argument('--ripple-rings', type=int, default=3)
     g.add_argument('--ripple-width', type=float, default=1.1)
@@ -118,6 +118,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help='hairline vector stroke (default) or soft glow')
     g.add_argument('--ripple-wash', type=float, default=0.3,
                    help='0 = full colour, 1 = white (default 0.3, pale)')
+    g.add_argument('--ripple-opacity', type=float, default=0.55,
+                   help='how solid the waves are, 0-1 (default 0.55)')
     g.add_argument('--ripple-decay', type=float, default=0.6)
     g.add_argument('--ripple-lifetime', type=float, default=1.6)
     g.add_argument('--tau-rise', type=float, default=0.08)
@@ -215,6 +217,7 @@ def main(argv=None) -> int:
             ripple_wavelength=args.ripple_wavelength,
             ripple_rings=args.ripple_rings, ripple_width=args.ripple_width,
             ripple_profile=args.ripple_profile, ripple_wash=args.ripple_wash,
+            ripple_opacity=args.ripple_opacity,
             ripple_decay=args.ripple_decay,
             ripple_lifetime=args.ripple_lifetime,
             bpm=args.bpm or result.bpm_suggested, speed=args.speed,

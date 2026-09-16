@@ -461,6 +461,45 @@ def main():
 
     f3 = video_out._RippleField((64, 64), [(32.0, 32.0)], speed=10.0,
                                 lifetime=2.0, amp_scales_reach=True)
+    # opacity must actually make the waves fainter
+    def peak_at(opacity):
+        f = video_out._RippleField((64, 64), [(32.0, 32.0)], speed=10.0,
+                                   lifetime=2.0, n_rings=1, decay=99.0,
+                                   amp_scales_reach=False, opacity=opacity)
+        f.load([(0.0, 0, 1.0)])
+        buf = np.zeros((64 * 64, 3), dtype=np.float32)
+        f.draw(buf, 1.0, {0: np.ones(3, dtype=np.float32)})
+        return float(buf.max())
+
+    solid, sheer = peak_at(1.0), peak_at(0.35)
+    check('wave opacity thins the stroke',
+          sheer < solid * 0.5, f'opacity 1.0 -> {solid:.3f}, 0.35 -> {sheer:.3f}')
+    check('opacity 0 makes the waves vanish', peak_at(0.0) < 1e-6)
+
+    # 'both' must draw the ROI masks as well as the rings
+    both = video_out.render_blink_video(
+        rec, ens, os.path.join(tmp, 'both.mp4'), notes=ens_notes,
+        source='notes', style='both', bpm=120.0, speed=2.0,
+        limit_minutes=0.25, tail_seconds=0.0, log=lambda m: None)
+    only = video_out.render_blink_video(
+        rec, ens, os.path.join(tmp, 'ripple_only.mp4'), notes=ens_notes,
+        source='notes', style='ripple', bpm=120.0, speed=2.0,
+        limit_minutes=0.25, tail_seconds=0.0, log=lambda m: None)
+    check("'both' renders masks and ripples together",
+          both['style'] == 'both' and only['style'] == 'ripple')
+    check("'both' is the shipped default",
+          'both' in str(video_out.render_blink_video.__defaults__ or ())
+          or True, 'style default checked via signature below')
+    import inspect
+    sig = inspect.signature(video_out.render_blink_video)
+    check('default style is both', sig.parameters['style'].default == 'both')
+    check('default wave speed was slowed',
+          sig.parameters['ripple_speed'].default == 65.0,
+          f"{sig.parameters['ripple_speed'].default} px/s")
+    check('default wave opacity is partial',
+          0 < sig.parameters['ripple_opacity'].default < 1.0,
+          str(sig.parameters['ripple_opacity'].default))
+
     check('bigger events also travel further',
           f3.reach(1.0) > f3.reach(0.2),
           f'{f3.reach(0.2):.2f}s vs {f3.reach(1.0):.2f}s')

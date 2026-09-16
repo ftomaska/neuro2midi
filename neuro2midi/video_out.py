@@ -96,7 +96,7 @@ class _RippleField:
     def __init__(self, shape, centroids, *, speed=90.0, width=4.0,
                  wavelength=18.0, n_rings=3, decay=0.55, lifetime=1.6,
                  amp_scales_reach=True, max_active=160,
-                 max_cached_cells=150, profile='line'):
+                 max_cached_cells=150, profile='line', opacity=1.0):
         self.Ly, self.Lx = shape
         self.centroids = centroids
         self.speed = float(speed)
@@ -109,6 +109,7 @@ class _RippleField:
         self.max_active = int(max_active)
         self.max_cached_cells = int(max_cached_cells)
         self.profile = profile
+        self.opacity = float(np.clip(opacity, 0.0, 1.0))
         self._lut = None
         self._band = None
 
@@ -208,7 +209,7 @@ class _RippleField:
                 if hi <= lo:
                     continue
                 d = dist[lo:hi] - r_k
-                lobe = self._profile(d) * (env / (1.0 + k))
+                lobe = self._profile(d) * (env * self.opacity / (1.0 + k))
                 idx = flat[lo:hi]
                 tile = rgb_flat[idx]
                 # screen-blend, so overlapping waves build up without clipping
@@ -249,8 +250,8 @@ class _RippleField:
 def render_blink_video(rec, result, output_path: str, *,
                        notes=None,
                        source: str = 'notes',        # 'notes' | 'events'
-                       style: str = 'blink',         # 'blink'|'ripple'|'both'
-                       ripple_speed: float = 90.0,
+                       style: str = 'both',          # 'blink'|'ripple'|'both'
+                       ripple_speed: float = 65.0,
                        ripple_width: float = 1.1,
                        ripple_wavelength: float = 18.0,
                        ripple_rings: int = 3,
@@ -259,6 +260,7 @@ def render_blink_video(rec, result, output_path: str, *,
                        ripple_amp_reach: bool = True,
                        ripple_profile: str = 'line',
                        ripple_wash: float = 0.3,
+                       ripple_opacity: float = 0.55,
                        bpm: float = 120.0,
                        speed: float = 2.0,
                        timing: str = 'quantised',
@@ -400,7 +402,8 @@ def render_blink_video(rec, result, output_path: str, *,
                              n_rings=ripple_rings, decay=ripple_decay,
                              lifetime=ripple_lifetime,
                              amp_scales_reach=ripple_amp_reach,
-                             profile=ripple_profile)
+                             profile=ripple_profile,
+                             opacity=ripple_opacity)
         ripple_colours = {}
         wash = float(np.clip(ripple_wash, 0.0, 1.0))
         for c in playing:
@@ -412,7 +415,7 @@ def render_blink_video(rec, result, output_path: str, *,
         log(f'ripples: {n_wave} wavefronts, {ripple_speed:g} px/s, '
             f'{ripple_rings} ring(s), {ripple_profile} stroke '
             f'{ripple_width:g}px, wash {wash:.2f}, '
-            f'reach {field.r_max:.0f}px')
+            f'opacity {ripple_opacity:.2f}, reach {field.r_max:.0f}px')
 
     # ── write ──
     fps_out = fs * speed

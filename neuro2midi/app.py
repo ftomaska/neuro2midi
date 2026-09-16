@@ -359,7 +359,7 @@ class App(tk.Tk):
         strow.pack(**pad)
         tk.Label(strow, text='style', bg=PANEL_BG, fg=TEXT,
                  font=LBL_FONT).pack(side='left')
-        self.v_style = tk.StringVar(value='ripple')
+        self.v_style = tk.StringVar(value='both')
         ttk.Combobox(strow, textvariable=self.v_style, width=18,
                      state='readonly',
                      values=['blink', 'ripple', 'both']).pack(side='right')
@@ -370,7 +370,7 @@ class App(tk.Tk):
                  justify='left', wraplength=326).pack(**pad)
         rrow = tk.Frame(f, bg=PANEL_BG)
         rrow.pack(**pad)
-        self.p_rspeed = ParamRow(rrow, 'wave px/s', '95', width=5)
+        self.p_rspeed = ParamRow(rrow, 'wave px/s', '65', width=5)
         self.p_rspeed.pack(side='left', expand=True, fill='x')
         self.p_rwave = ParamRow(rrow, 'spacing', '20', width=5)
         self.p_rwave.pack(side='left', expand=True, fill='x', padx=(8, 0))
@@ -390,6 +390,8 @@ class App(tk.Tk):
                      values=['line', 'gaussian']).pack(side='right')
         self.s_rwash = SliderRow(f, 'colour wash (toward white)', 0.0, 0.9, 0.3)
         self.s_rwash.pack(**pad)
+        self.s_ropacity = SliderRow(f, 'wave opacity', 0.05, 1.0, 0.55)
+        self.s_ropacity.pack(**pad)
         rrow3 = tk.Frame(f, bg=PANEL_BG)
         rrow3.pack(**pad)
         self.p_rdecay = ParamRow(rrow3, 'fade (s)', '0.6', width=5)
@@ -643,7 +645,8 @@ class App(tk.Tk):
             melodic_method=self.v_melmethod.get(),
             max_cells_per_ensemble=self.p_maxens.get_int(0) or 0,
             style=self.v_style.get(),
-            rspeed=self.p_rspeed.get_float(95.0) or 95.0,
+            rspeed=self.p_rspeed.get_float(65.0) or 65.0,
+            ropacity=self.s_ropacity.get(),
             rwave=self.p_rwave.get_float(20.0) or 20.0,
             rrings=self.p_rrings.get_int(3) or 3,
             rwidth=self.p_rwidth.get_float(1.1) or 1.1,
@@ -1189,6 +1192,7 @@ class App(tk.Tk):
                 ripple_rings=opts['rrings'], ripple_width=opts['rwidth'],
                 ripple_decay=opts['rdecay'], ripple_lifetime=opts['rlife'],
                 ripple_profile=opts['rprofile'], ripple_wash=opts['rwash'],
+                ripple_opacity=opts['ropacity'],
                 bpm=opts['bpm'], speed=opts['speed'],
                 timing=opts['timing'], grid=opts['grid'],
                 strength=opts['strength'], swing=opts['swing'],
