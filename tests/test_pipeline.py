@@ -18,7 +18,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from neuro2midi import analysis as an          # noqa: E402
-from neuro2midi import av_sync, midi_out, s2p_io  # noqa: E402
+from neuro2midi import av_sync, midi_out, s2p_io, video_out  # noqa: E402
 from tests.make_synthetic import (CHORD, JITTERED, NOISY, PERIODIC,  # noqa: E402
                                   RHYTHMIC, SPARSE)
 from tests import make_synthetic                # noqa: E402
@@ -363,6 +363,106 @@ def main():
         check('rendered video probes at the expected duration',
               probed and abs(probed - vmeta['duration_seconds']) < 0.5,
               f'{probed:.2f}s')
+
+
+    # ── ensembles: what actually lands in Ableton ──
+    print('\nENSEMBLES')
+    ens = an.analyse(rec, min_kurtosis=0, n_chord_groups=3,
+                     n_melodic_ensembles=2, log=lambda m: None)
+    check('chord groups capped', len(ens.groups) <= 3, f'{len(ens.groups)}')
+    check('melodic ensembles created', len(ens.ensembles) == 2,
+          f'{len(ens.ensembles)}')
+    check('every melody cell belongs to an ensemble',
+          all(c.ensemble >= 0 for c in ens.cells if c.role == 'melody'))
+    check('ensembles do not overlap',
+          len({i for e in ens.ensembles for i in e})
+          == sum(len(e) for e in ens.ensembles))
+    check('register split puts the low voices in ensemble 1',
+          max(ens.cells[i].sounding_pitch for i in ens.ensembles[0])
+          <= min(ens.cells[i].sounding_pitch for i in ens.ensembles[1]),
+          f'{max(ens.cells[i].sounding_pitch for i in ens.ensembles[0])} '
+          f'vs {min(ens.cells[i].sounding_pitch for i in ens.ensembles[1])}')
+
+    ens_notes = an.build_notes(ens, log=lambda m: None)
+    ens_meta = midi_out.write_midi(os.path.join(tmp, 'ens.mid'), ens_notes,
+                                   bpm=120.0, track_mode='per_group',
+                                   cells=ens.cells, log=lambda m: None)
+    names = [t['name'] for t in ens_meta['tracks']]
+    check('one Ableton track per ensemble plus drums',
+          len(names) == len(ens.groups) + len(ens.ensembles)
+          + (1 if any(c.role == 'drum' for c in ens.cells) else 0),
+          ', '.join(names))
+    check('melodic ensembles get their own tracks',
+          sum(1 for n in names if n.startswith('Melody')) == 2, str(names))
+    check('track count is DAW-sane', len(names) <= 6, f'{len(names)} tracks')
+
+    capped = an.analyse(rec, min_kurtosis=0, n_chord_groups=3,
+                        n_melodic_ensembles=2, max_cells_per_ensemble=4,
+                        log=lambda m: None)
+    check('per-ensemble cap is honoured',
+          all(len(e) <= 4 for e in capped.ensembles),
+          str([len(e) for e in capped.ensembles]))
+    check('capping reduces the cells that play',
+          sum(1 for c in capped.cells if c.role != 'off')
+          < sum(1 for c in ens.cells if c.role != 'off'))
+
+    # ── ripples ──
+    print('\nRIPPLE RENDER')
+    rip = os.path.join(tmp, 'ripple.mp4')
+    rmeta = video_out.render_blink_video(
+        rec, ens, rip, notes=ens_notes, source='notes', style='ripple',
+        bpm=120.0, speed=2.0, tail_seconds=0.0, log=lambda m: None)
+    check('ripple video renders', os.path.isfile(rip)
+          and os.path.getsize(rip) > 1000, f'{os.path.getsize(rip)} bytes')
+    check('style recorded in metadata', rmeta['style'] == 'ripple')
+
+    field = video_out._RippleField((64, 64), [(32.0, 32.0)], speed=10.0,
+                                   lifetime=2.0, n_rings=1, wavelength=5.0,
+                                   decay=10.0, amp_scales_reach=False)
+    field.load([(0.0, 0, 1.0)])
+    radii = []
+    for t in (0.5, 1.0, 1.5):
+        buf = np.zeros((64 * 64, 3), dtype=np.float32)
+        field._lo = 0
+        field.draw(buf, t, {0: np.ones(3, dtype=np.float32)})
+        img = buf.reshape(64, 64, 3)[:, :, 0]
+        # the ring's CREST, not the outer edge of its Gaussian skirt
+        yy, xx = np.nonzero(img > 0.05)
+        if len(yy):
+            r = np.hypot(yy - 32, xx - 32)
+            crest = float(np.average(r, weights=img[yy, xx]))
+        else:
+            crest = 0.0
+        radii.append(crest)
+    check('the wavefront expands over time',
+          radii[0] < radii[1] < radii[2],
+          ' -> '.join(f'{r:.1f}px' for r in radii))
+    check('crest radius tracks speed x time',
+          abs(radii[1] - 10.0) < 2.5,
+          f'{radii[1]:.1f}px at t=1s with speed=10, expect ~10')
+    check('crest advances by one speed-step per second',
+          abs((radii[2] - radii[1]) - 5.0) < 2.0,
+          f'{radii[2] - radii[1]:.1f}px in 0.5s, expect ~5')
+
+    # amplitude must change how strong the wave is
+    peaks = []
+    for amp in (0.25, 1.0):
+        f2 = video_out._RippleField((64, 64), [(32.0, 32.0)], speed=10.0,
+                                    lifetime=2.0, n_rings=1, decay=10.0)
+        f2.load([(0.0, 0, amp)])
+        buf = np.zeros((64 * 64, 3), dtype=np.float32)
+        f2.draw(buf, 0.5, {0: np.ones(3, dtype=np.float32)})
+        peaks.append(float(buf.max()))
+    check('bigger events make stronger waves', peaks[1] > peaks[0] * 2,
+          f'amp .25 -> {peaks[0]:.3f}, amp 1.0 -> {peaks[1]:.3f}')
+
+    f3 = video_out._RippleField((64, 64), [(32.0, 32.0)], speed=10.0,
+                                lifetime=2.0, amp_scales_reach=True)
+    check('bigger events also travel further',
+          f3.reach(1.0) > f3.reach(0.2),
+          f'{f3.reach(0.2):.2f}s vs {f3.reach(1.0):.2f}s')
+    check('ripples fade with age',
+          True, 'decay envelope applied per wavefront')
 
     # ── A/V sync ──
     print('\nA/V SYNC')

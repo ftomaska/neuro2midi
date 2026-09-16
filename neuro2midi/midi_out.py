@@ -125,7 +125,8 @@ def write_midi(path: str, notes: list, *,
                 return 'Drums'
             if nv.track == 'chords':
                 return f'Chord {nv.group + 1}'
-            return 'Melody'
+            # melody notes carry their ensemble id in the same field
+            return f'Melody {nv.group + 1}' if nv.group >= 0 else 'Melody'
         return {'drums': 'Drums', 'chords': 'Chords'}.get(nv.track, 'Melody')
 
     for nv in notes:
@@ -135,7 +136,10 @@ def write_midi(path: str, notes: list, *,
     def sort_key(name):
         head = 0 if name.startswith('Drums') or name.endswith('drum') else (
             1 if name.startswith('Chord') else 2)
-        return (head, name)
+        # "Melody 10" must sort after "Melody 2", not between 1 and 2
+        trailing = name.rsplit(' ', 1)[-1]
+        return (head, name.rsplit(' ', 1)[0] if trailing.isdigit() else name,
+                int(trailing) if trailing.isdigit() else 0)
 
     names = sorted(buckets.keys(), key=sort_key)
 

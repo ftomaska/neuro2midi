@@ -105,6 +105,10 @@ then any cell whose *mean* correlation to the whole group clears the threshold
 joins it. That keeps chords tight instead of letting one hub cell drag in
 everything it brushes against.
 
+Only the **3 tightest** groups survive, scored by mean intra-group
+correlation. A recording will happily yield twenty-odd correlated groups, and
+twenty-odd chord tracks is not something anyone can mix.
+
 Each group fires as a chord built from its own members' pitches. Correlated
 cells often sit at similar baseline F, which would collapse the chord to a
 unison — so colliding voices are lifted to the next pitch the scale allows,
@@ -118,6 +122,19 @@ stretched across **4 continuous octaves** centred on middle C; cells outside
 that window clip to the extremes rather than running off the keyboard.
 Optionally the result snaps to a scale — major, minor, harmonic minor, the
 modes, major/minor pentatonic, blues, whole tone — or stays chromatic.
+
+### Ensembles — what actually reaches the DAW
+
+The melodic cells are then split into **2 ensembles**, each of which becomes
+one instrument track. By default the split is by register — a low voice and a
+high voice — which follows straight from the baseline-F mapping and gives two
+clearly distinct parts; `correlation` groups cells that fire together instead,
+and `space` splits by position in the field of view. A melodic cell that does
+not make an ensemble simply does not play.
+
+So a session arrives in Ableton as roughly six tracks — drums, three chords,
+two melodies — rather than one per cell. Both counts are controls, and
+`max cells per ensemble` thins the members of each.
 
 Every one of these numbers is a control in the GUI. Nothing here is baked in.
 
@@ -169,8 +186,20 @@ step reads it to check your bounce before muxing.
 
 ## Rendering the video
 
-Panel 8 renders the playing cells blinking over the mean projection, the way
-roi-blink-overlay does — with two differences. Only cells that are actually
+Panel 8 offers two looks. **`ripple`** sends concentric wavefronts out from
+each firing cell, like a pebble dropped in a pond: bigger events make brighter
+waves that travel further, each in its part's colour, so overlapping cells
+interfere the way real ripples do. **`blink`** is the roi-blink-overlay look —
+the ROI itself glowing. **`both`** draws the glow inside the expanding rings.
+
+Wave speed, ring spacing, ring count, thickness, fade and reach are all
+controls. Internally each cell's neighbourhood is stored once in distance
+order, so a frame only touches the thin annulus a wavefront actually occupies
+rather than its whole bounding box — about four times faster than the obvious
+implementation.
+
+In every style, only the playing cells appear — with two further differences
+from the original tool. Only cells that are actually
 playing appear, each in the colour of the part it plays (orange drums, one hue
 per chord group, melody on a green-to-blue ramp following pitch), with the
 silent cells left as faint grey outlines for anatomical context. And the blinks
@@ -263,7 +292,7 @@ are thresholded from dF/F.
 ## Tests
 
 ```bash
-python tests/test_pipeline.py                    # 96 checks
+python tests/test_pipeline.py                    # 114 checks
 xvfb-run -a python tests/test_gui.py             # 41 checks, drives the real GUI
 ```
 

@@ -67,6 +67,14 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument('--corr', type=float, default=0.5,
                    help='min correlation for chord grouping')
     g.add_argument('--chord-size', type=int, default=4)
+    g.add_argument('--chord-ensembles', type=int, default=3,
+                   help='keep only the N tightest chord groups (default 3)')
+    g.add_argument('--melodic-ensembles', type=int, default=2,
+                   help='split melodic cells into N ensembles (default 2)')
+    g.add_argument('--melodic-split', default='register',
+                   choices=['register', 'correlation', 'space'])
+    g.add_argument('--max-per-ensemble', type=int, default=0,
+                   help='cap members of each ensemble (0 = no cap)')
     g.add_argument('--no-drums', action='store_true')
     g.add_argument('--no-chords', action='store_true')
 
@@ -94,6 +102,15 @@ def build_parser() -> argparse.ArgumentParser:
                    choices=['notes', 'events'],
                    help='blink on the exported notes (locked to the music) '
                         'or on raw calcium events')
+    g.add_argument('--style', default='ripple',
+                   choices=['blink', 'ripple', 'both'],
+                   help='ROI glow, pond ripples, or both (default ripple)')
+    g.add_argument('--ripple-speed', type=float, default=95.0)
+    g.add_argument('--ripple-wavelength', type=float, default=20.0)
+    g.add_argument('--ripple-rings', type=int, default=3)
+    g.add_argument('--ripple-width', type=float, default=3.5)
+    g.add_argument('--ripple-decay', type=float, default=0.6)
+    g.add_argument('--ripple-lifetime', type=float, default=1.6)
     g.add_argument('--tau-rise', type=float, default=0.08)
     g.add_argument('--tau-decay', type=float, default=0.55)
     g.add_argument('--brightness', type=float, default=1.0)
@@ -154,6 +171,10 @@ def main(argv=None) -> int:
         max_drums=args.max_drums,
         bpm_lo=args.bpm_window[0], bpm_hi=args.bpm_window[1],
         corr_r_min=args.corr, corr_max_size=args.chord_size,
+        n_chord_groups=args.chord_ensembles,
+        n_melodic_ensembles=args.melodic_ensembles,
+        melodic_method=args.melodic_split,
+        max_cells_per_ensemble=args.max_per_ensemble,
         enable_drums=not args.no_drums, enable_chords=not args.no_chords,
         log=log)
 
@@ -171,7 +192,12 @@ def main(argv=None) -> int:
         from . import video_out
         video_out.render_blink_video(
             rec, result, args.render_video, notes=notes,
-            source=args.blink_source,
+            source=args.blink_source, style=args.style,
+            ripple_speed=args.ripple_speed,
+            ripple_wavelength=args.ripple_wavelength,
+            ripple_rings=args.ripple_rings, ripple_width=args.ripple_width,
+            ripple_decay=args.ripple_decay,
+            ripple_lifetime=args.ripple_lifetime,
             bpm=args.bpm or result.bpm_suggested, speed=args.speed,
             timing='realtime' if args.realtime else 'quantised',
             grid=args.grid, strength=args.strength, swing=args.swing,

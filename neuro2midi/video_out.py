@@ -82,9 +82,160 @@ def _impulse_traces(stamps, n_cells, n_frames, fs, kern, gain=1.0):
     return np.clip(traces * gain, 0.0, 1.0)
 
 
+class _RippleField:
+    """
+    Expanding concentric wavefronts, one set per firing cell — a pebble
+    dropped into the field of view.
+
+    Each cell's centroid is fixed, so the distance-from-centre map inside its
+    maximum reach is computed once and reused for every ripple that cell ever
+    emits. That cache is what makes this affordable: per frame we only
+    evaluate a ring profile over a cached array, never recompute geometry.
+    """
+
+    def __init__(self, shape, centroids, *, speed=90.0, width=4.0,
+                 wavelength=18.0, n_rings=3, decay=0.55, lifetime=1.6,
+                 amp_scales_reach=True, max_active=160,
+                 max_cached_cells=150):
+        self.Ly, self.Lx = shape
+        self.centroids = centroids
+        self.speed = float(speed)
+        self.width = max(0.8, float(width))
+        self.wavelength = max(2.0, float(wavelength))
+        self.n_rings = max(1, int(n_rings))
+        self.decay = max(1e-3, float(decay))
+        self.lifetime = max(0.05, float(lifetime))
+        self.amp_scales_reach = amp_scales_reach
+        self.max_active = int(max_active)
+        self.max_cached_cells = int(max_cached_cells)
+        self._lut = None
+
+        # furthest a wavefront can travel before it is culled
+        self.r_max = self.speed * self.lifetime + self.n_rings * self.wavelength
+        self._cache = {}
+
+    def _geometry(self, cell):
+        """
+        Pixels around this cell, sorted by distance from its centre.
+
+        A wavefront only touches a thin annulus — a few pixels either side of
+        the current radius — but that annulus moves outward every frame.
+        Storing the neighbourhood ONCE in distance order means each frame can
+        binary-search the band it needs and touch only those pixels, instead
+        of evaluating a ring profile across the whole bounding box. For a
+        150px radius that is a few thousand pixels rather than ~180,000.
+        """
+        hit = self._cache.get(cell)
+        if hit is not None:
+            return hit
+        cy, cx = self.centroids[cell]
+        rad = int(np.ceil(self.r_max)) + 2
+        y0, y1 = max(0, int(cy) - rad), min(self.Ly, int(cy) + rad + 1)
+        x0, x1 = max(0, int(cx) - rad), min(self.Lx, int(cx) + rad + 1)
+        if y1 <= y0 or x1 <= x0:
+            hit = (None, None)
+        else:
+            yy = np.arange(y0, y1, dtype=np.float32)[:, None] - cy
+            xx = np.arange(x0, x1, dtype=np.float32)[None, :] - cx
+            dist = np.sqrt(yy * yy + xx * xx).ravel()
+            flat = (np.arange(y0, y1)[:, None] * self.Lx
+                    + np.arange(x0, x1)[None, :]).ravel()
+            order = np.argsort(dist)
+            hit = (dist[order].astype(np.float32),
+                   flat[order].astype(np.int32))
+        if len(self._cache) < self.max_cached_cells:
+            self._cache[cell] = hit
+        return hit
+
+    def reach(self, amp: float) -> float:
+        """Stronger events throw their wave further."""
+        return self.lifetime * (0.45 + 0.55 * float(np.clip(amp, 0, 1))) \
+            if self.amp_scales_reach else self.lifetime
+
+    def load(self, stamps):
+        """Sort the wavefronts once so playback can sweep through them."""
+        stamps = sorted(stamps, key=lambda s: s[0])
+        self._t0 = np.array([s[0] for s in stamps], dtype=np.float64)
+        self._cell = [int(s[1]) for s in stamps]
+        self._amp = [float(s[2]) for s in stamps]
+        self._lo = 0           # first ripple that might still be alive
+        return len(stamps)
+
+    def draw(self, rgb_flat, t, colour_map):
+        """Add every ripple alive at time `t` onto the [H*W, 3] float image."""
+        if getattr(self, '_t0', None) is None or not len(self._t0):
+            return
+        # Frames advance monotonically, so the window of live ripples only
+        # ever slides forward — no need to rescan the whole event list.
+        while (self._lo < len(self._t0)
+               and t - self._t0[self._lo] > self.lifetime):
+            self._lo += 1
+        hi = int(np.searchsorted(self._t0, t, side='right'))
+
+        live = []
+        for i in range(self._lo, hi):
+            age = t - self._t0[i]
+            amp = self._amp[i]
+            if age > self.reach(amp):
+                continue
+            env = amp * float(np.exp(-age / self.decay))
+            if env < 0.008:
+                continue
+            live.append((env, age, self._cell[i], amp))
+        if not live:
+            return
+        # under heavy firing, keep the strongest waves rather than all of them
+        if len(live) > self.max_active:
+            live.sort(key=lambda x: -x[0])
+            live = live[:self.max_active]
+
+        band = 3.0 * self.width          # beyond this the Gaussian is nothing
+        for env, age, cell, amp in live:
+            dist, flat = self._geometry(cell)
+            if dist is None:
+                continue
+            col = colour_map[cell]
+            front = self.speed * age
+            for k in range(self.n_rings):
+                r_k = front - k * self.wavelength
+                if r_k < 0:
+                    break
+                lo = int(np.searchsorted(dist, r_k - band, side='left'))
+                hi = int(np.searchsorted(dist, r_k + band, side='right'))
+                if hi <= lo:
+                    continue
+                d = dist[lo:hi] - r_k
+                lobe = self._profile(d) * (env / (1.0 + k))
+                idx = flat[lo:hi]
+                tile = rgb_flat[idx]
+                # screen-blend, so overlapping waves build up without clipping
+                rgb_flat[idx] = tile + (1.0 - tile) * lobe[:, None] * col[None, :]
+
+    def _profile(self, d):
+        """Gaussian ring cross-section, from a lookup table rather than exp()."""
+        if self._lut is None:
+            n = 512
+            self._lut_band = 3.0 * self.width
+            xs = np.linspace(0.0, self._lut_band, n, dtype=np.float32)
+            self._lut = np.exp(-(xs * xs) /
+                               (2.0 * self.width * self.width)).astype(np.float32)
+            self._lut_scale = (n - 1) / self._lut_band
+        i = np.abs(d) * self._lut_scale
+        np.clip(i, 0, len(self._lut) - 1, out=i)
+        return self._lut[i.astype(np.int32)]
+
+
 def render_blink_video(rec, result, output_path: str, *,
                        notes=None,
                        source: str = 'notes',        # 'notes' | 'events'
+                       style: str = 'blink',         # 'blink'|'ripple'|'both'
+                       ripple_speed: float = 90.0,
+                       ripple_width: float = 4.0,
+                       ripple_wavelength: float = 18.0,
+                       ripple_rings: int = 3,
+                       ripple_decay: float = 0.55,
+                       ripple_lifetime: float = 1.6,
+                       ripple_amp_reach: bool = True,
                        bpm: float = 120.0,
                        speed: float = 2.0,
                        timing: str = 'quantised',
@@ -199,6 +350,26 @@ def render_blink_video(rec, result, output_path: str, *,
     cmap = np.stack(cmap)
     sel = traces[np.array(rows)]        # [n_playing x n_frames]
 
+    # ── ripples ──
+    want_ripple = style in ('ripple', 'both')
+    want_blink = style in ('blink', 'both')
+    field = ripple_colours = None
+    if want_ripple:
+        cents = rec.centroids()
+        field = _RippleField((Ly, Lx), cents, speed=ripple_speed,
+                             width=ripple_width, wavelength=ripple_wavelength,
+                             n_rings=ripple_rings, decay=ripple_decay,
+                             lifetime=ripple_lifetime,
+                             amp_scales_reach=ripple_amp_reach)
+        ripple_colours = {}
+        for c in playing:
+            ripple_colours[c.index] = np.array(
+                colours.cell_colour(c, plo, phi), dtype=np.float32) / 255.0
+        n_wave = field.load(stamps)
+        log(f'ripples: {n_wave} wavefronts, '
+            f'{ripple_speed:g} px/s, {ripple_rings} ring(s), '
+            f'reach {field.r_max:.0f}px')
+
     # ── write ──
     fps_out = fs * speed
     writer = imageio.get_writer(output_path, fps=fps_out, quality=quality,
@@ -216,14 +387,20 @@ def render_blink_video(rec, result, output_path: str, *,
                 prog(0.05 + 0.95 * f / n_frames,
                      f'Frame {f + 1}/{n_frames}')
 
-            alpha = np.minimum(1.0, alpha_max * sel[:, f])
-            px_a = alpha[owner]
-            live = px_a > 0.004
             frame = base_flat.copy()
-            if live.any():
-                i = all_idx[live]
-                a = px_a[live, None]
-                frame[i] = (1 - a) * frame[i] + a * cmap[owner[live]]
+
+            if want_blink:
+                alpha = np.minimum(1.0, alpha_max * sel[:, f])
+                px_a = alpha[owner]
+                live = px_a > 0.004
+                if live.any():
+                    i = all_idx[live]
+                    a = px_a[live, None]
+                    frame[i] = (1 - a) * frame[i] + a * cmap[owner[live]]
+
+            if want_ripple:
+                field.draw(frame, f / fs, ripple_colours)
+
             writer.append_data(
                 (frame.reshape(Ly, Lx, 3) * 255).clip(0, 255).astype(np.uint8))
         writer.close()
@@ -235,7 +412,8 @@ def render_blink_video(rec, result, output_path: str, *,
         raise
 
     prog(1.0, 'Done')
-    meta = {'file': os.path.basename(output_path), 'frames': n_frames,
+    meta = {'file': os.path.basename(output_path), 'style': style,
+            'frames': n_frames,
             'fps': round(fps_out, 4), 'speed': speed,
             'duration_seconds': round(n_frames / fps_out, 3),
             'cells_rendered': len(mask_idx), 'source': source,

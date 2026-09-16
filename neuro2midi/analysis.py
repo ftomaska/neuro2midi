@@ -94,6 +94,7 @@ class CellInfo:
     auto_role: str = 'melody'  # what the analysis proposed, before hand edits
     group: int = -1            # chord-group id
     auto_group: int = -1
+    ensemble: int = -1         # melodic-ensemble id (melody cells only)
     drum_note: int = 36
     drum_name: str = 'Kick'
     voiced_pitch: int | None = None   # chord pitch after voice-spreading
@@ -125,7 +126,8 @@ class NoteEvent:
 @dataclass
 class AnalysisResult:
     cells: list = field(default_factory=list)         # list[CellInfo]
-    groups: list = field(default_factory=list)        # list[list[int]]
+    groups: list = field(default_factory=list)        # chord groups
+    ensembles: list = field(default_factory=list)     # melodic ensembles
     bpm_suggested: float = 120.0
     bpm_candidates: list = field(default_factory=list)
     events: list = field(default_factory=list)        # list[np.ndarray] times
@@ -435,6 +437,81 @@ def correlation_matrix(traces: np.ndarray) -> np.ndarray:
     return np.nan_to_num(c)
 
 
+def rank_groups(groups: list, corr: np.ndarray, n_keep: int) -> list:
+    """
+    Keep only the `n_keep` tightest chord groups.
+
+    Twenty-odd chord tracks is unusable in a DAW. Groups are scored by their
+    mean intra-group correlation — how convincingly the members really belong
+    together — and only the best survive.
+    """
+    if n_keep <= 0 or len(groups) <= n_keep:
+        return groups
+
+    def tightness(g):
+        pairs = [corr[a, b] for i, a in enumerate(g) for b in g[i + 1:]]
+        return float(np.mean(pairs)) if pairs else 0.0
+
+    return [g for g in sorted(groups, key=tightness, reverse=True)[:n_keep]]
+
+
+def melodic_ensembles(cells: list, n_ensembles: int = 2,
+                      method: str = 'register',
+                      corr: np.ndarray | None = None,
+                      max_per_ensemble: int = 0) -> list:
+    """
+    Split the melodic cells into a small number of ensembles, each of which
+    becomes ONE instrument track.
+
+    'register'    by pitch — a low voice and a high voice, which follows
+                  directly from the baseline-F mapping and gives two clearly
+                  distinct musical parts.
+    'correlation' cells that tend to fire together share an ensemble.
+    'space'       by position in the field of view.
+
+    `max_per_ensemble` keeps only the most active members of each, which is
+    the blunt instrument for thinning a busy recording.
+    """
+    mel = [c for c in cells if c.role == 'melody']
+    if not mel or n_ensembles <= 0:
+        return []
+    n_ensembles = min(n_ensembles, len(mel))
+
+    if method == 'correlation' and corr is not None and len(mel) > n_ensembles:
+        order = _correlation_order(mel, corr)
+    elif method == 'space':
+        order = sorted(mel, key=lambda c: (c.centroid[0], c.centroid[1]))
+    else:  # register
+        order = sorted(mel, key=lambda c: c.sounding_pitch)
+
+    # contiguous, near-equal slices of the ordering
+    ensembles, n = [], len(order)
+    for k in range(n_ensembles):
+        lo, hi = (k * n) // n_ensembles, ((k + 1) * n) // n_ensembles
+        members = order[lo:hi]
+        if max_per_ensemble > 0:
+            members = sorted(members, key=lambda c: -c.n_events)[:max_per_ensemble]
+        if members:
+            ensembles.append(sorted(c.index for c in members))
+    return ensembles
+
+
+def _correlation_order(mel: list, corr: np.ndarray) -> list:
+    """Greedy nearest-neighbour chain, so correlated cells end up adjacent."""
+    idx = [c.index for c in mel]
+    by_index = {c.index: c for c in mel}
+    remaining = set(idx)
+    start = idx[0]
+    chain = [start]
+    remaining.discard(start)
+    while remaining:
+        last = chain[-1]
+        nxt = max(remaining, key=lambda j: corr[last, j])
+        chain.append(nxt)
+        remaining.discard(nxt)
+    return [by_index[i] for i in chain]
+
+
 def find_correlation_groups(corr: np.ndarray, candidates: list,
                             r_min: float = 0.5, max_size: int = 4,
                             min_size: int = 2) -> list:
@@ -485,6 +562,10 @@ def analyse(rec, *,
             max_drums: int = 6,
             bpm_lo: float = 70.0, bpm_hi: float = 160.0,
             corr_r_min: float = 0.5, corr_max_size: int = 4,
+            n_chord_groups: int = 3,
+            n_melodic_ensembles: int = 2,
+            melodic_method: str = 'register',
+            max_cells_per_ensemble: int = 0,
             enable_drums: bool = True, enable_chords: bool = True,
             log=print) -> AnalysisResult:
     """Run the whole classification and pitch assignment over a Recording."""
@@ -653,25 +734,47 @@ def analyse(rec, *,
     if enable_chords:
         cand = [c.index for c in cells
                 if c.role not in ('drum', 'off') and c.n_events > 0]
-        groups = find_correlation_groups(corr, cand, corr_r_min, corr_max_size)
+        found = find_correlation_groups(corr, cand, corr_r_min, corr_max_size)
+        groups = rank_groups(found, corr, n_chord_groups)
+        if max_cells_per_ensemble > 0:
+            groups = [sorted(sorted(g, key=lambda i: -cells[i].n_events)
+                             [:max_cells_per_ensemble]) for g in groups]
+            groups = [g for g in groups if len(g) >= 2]
         for g, members in enumerate(groups):
             for i in members:
                 cells[i].role = 'chord'
                 cells[i].group = g
-        log(f'chords: {len(groups)} correlated groups '
-            f'(r >= {corr_r_min:.2f}) covering '
-            f'{sum(len(g) for g in groups)} cells')
+        dropped = len(found) - len(groups)
+        log(f'chords: {len(groups)} ensemble(s) from {len(found)} correlated '
+            f'groups (r >= {corr_r_min:.2f}), '
+            f'{sum(len(g) for g in groups)} cells'
+            + (f' — dropped {dropped} looser group(s)' if dropped > 0 else ''))
 
     # remember the proposal so hand edits can be undone or inverted
     for c in cells:
         c.auto_role, c.auto_group = c.role, c.group
+
+    ensembles = melodic_ensembles(cells, n_melodic_ensembles, melodic_method,
+                                  corr, max_cells_per_ensemble)
+    kept = {i for ens in ensembles for i in ens}
+    for e, members in enumerate(ensembles):
+        for i in members:
+            cells[i].ensemble = e
+    # a melodic cell that did not make an ensemble simply does not play
+    for c in cells:
+        if c.role == 'melody' and c.index not in kept:
+            c.role = 'off'
+    if ensembles:
+        sizes = ', '.join(str(len(e)) for e in ensembles)
+        log(f'melody: {len(ensembles)} ensemble(s) by {melodic_method} '
+            f'({sizes} cells)')
 
     n_mel = sum(1 for c in cells if c.role == 'melody')
     log(f'melody: {n_mel} cells across '
         f'{octaves:.0f} octaves centred on {note_name(center_note)}'
         + (f', snapped to {root} {scale}' if scale != 'chromatic' else ''))
 
-    return AnalysisResult(cells=cells, groups=groups,
+    return AnalysisResult(cells=cells, groups=groups, ensembles=ensembles,
                           bpm_suggested=bpm_suggested,
                           bpm_candidates=bpm_cands,
                           events=events, amps=amps, traces=act, corr=corr,
@@ -736,7 +839,7 @@ def build_notes(result: AnalysisResult, *,
             else:
                 notes.append(NoteEvent(float(t), c.pitch, vel(a),
                                        dur(c.index, k, float(t)), 'melody',
-                                       c.index))
+                                       c.index, c.ensemble))
 
     # chords: merge member events into strikes
     if 'chord' in include_roles:

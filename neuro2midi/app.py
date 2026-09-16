@@ -227,6 +227,25 @@ class App(tk.Tk):
         self.s_corr.pack(**pad)
         self.p_chordmax = ParamRow(f, 'max notes per chord', '4', width=8)
         self.p_chordmax.pack(**pad)
+        self.p_nchord = ParamRow(f, 'chord ensembles', '3', width=8)
+        self.p_nchord.pack(**pad)
+        self.p_nmel = ParamRow(f, 'melodic ensembles', '2', width=8)
+        self.p_nmel.pack(**pad)
+        erow = tk.Frame(f, bg=PANEL_BG)
+        erow.pack(**pad)
+        tk.Label(erow, text='split melody by', bg=PANEL_BG, fg=TEXT,
+                 font=LBL_FONT).pack(side='left')
+        self.v_melmethod = tk.StringVar(value='register')
+        ttk.Combobox(erow, textvariable=self.v_melmethod, width=12,
+                     state='readonly',
+                     values=['register', 'correlation', 'space']).pack(
+            side='right')
+        self.p_maxens = ParamRow(f, 'max cells per ensemble', '0', width=8)
+        self.p_maxens.pack(**pad)
+        tk.Label(f, text='Each ensemble becomes ONE Ableton track. 3 chord + '
+                         '2 melodic + drums = 6 tracks. 0 = no cap on members.',
+                 bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
+                 justify='left', wraplength=326).pack(**pad)
 
         mk_button(f, '⟳  Analyse', BTN_PRIMARY_BG, BTN_PRIMARY_FG,
                   BTN_PRIMARY_ABG, font=('Helvetica', 11, 'bold'),
@@ -325,6 +344,38 @@ class App(tk.Tk):
                          'the raw calcium activity.',
                  bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
                  justify='left', wraplength=326).pack(**pad)
+        strow = tk.Frame(f, bg=PANEL_BG)
+        strow.pack(**pad)
+        tk.Label(strow, text='style', bg=PANEL_BG, fg=TEXT,
+                 font=LBL_FONT).pack(side='left')
+        self.v_style = tk.StringVar(value='ripple')
+        ttk.Combobox(strow, textvariable=self.v_style, width=18,
+                     state='readonly',
+                     values=['blink', 'ripple', 'both']).pack(side='right')
+        tk.Label(f, text='"ripple" sends a wave out from each firing cell, '
+                         'like a pebble in a pond — brighter and further for '
+                         'bigger events.',
+                 bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
+                 justify='left', wraplength=326).pack(**pad)
+        rrow = tk.Frame(f, bg=PANEL_BG)
+        rrow.pack(**pad)
+        self.p_rspeed = ParamRow(rrow, 'wave px/s', '95', width=5)
+        self.p_rspeed.pack(side='left', expand=True, fill='x')
+        self.p_rwave = ParamRow(rrow, 'spacing', '20', width=5)
+        self.p_rwave.pack(side='left', expand=True, fill='x', padx=(8, 0))
+        rrow2 = tk.Frame(f, bg=PANEL_BG)
+        rrow2.pack(**pad)
+        self.p_rrings = ParamRow(rrow2, 'rings', '3', width=5)
+        self.p_rrings.pack(side='left', expand=True, fill='x')
+        self.p_rwidth = ParamRow(rrow2, 'thickness', '3.5', width=5)
+        self.p_rwidth.pack(side='left', expand=True, fill='x', padx=(8, 0))
+        rrow3 = tk.Frame(f, bg=PANEL_BG)
+        rrow3.pack(**pad)
+        self.p_rdecay = ParamRow(rrow3, 'fade (s)', '0.6', width=5)
+        self.p_rdecay.pack(side='left', expand=True, fill='x')
+        self.p_rlife = ParamRow(rrow3, 'reach (s)', '1.6', width=5)
+        self.p_rlife.pack(side='left', expand=True, fill='x', padx=(8, 0))
+
         trow2 = tk.Frame(f, bg=PANEL_BG)
         trow2.pack(**pad)
         self.p_taurise = ParamRow(trow2, 'τ rise', '0.08', width=5)
@@ -553,6 +604,17 @@ class App(tk.Tk):
             bpm_hi=self.p_bpmhi.get_float(160) or 160,
             corr=self.s_corr.get(),
             chord_size=self.p_chordmax.get_int(4) or 4,
+            n_chord_groups=self.p_nchord.get_int(3) or 0,
+            n_melodic_ensembles=self.p_nmel.get_int(2) or 0,
+            melodic_method=self.v_melmethod.get(),
+            max_cells_per_ensemble=self.p_maxens.get_int(0) or 0,
+            style=self.v_style.get(),
+            rspeed=self.p_rspeed.get_float(95.0) or 95.0,
+            rwave=self.p_rwave.get_float(20.0) or 20.0,
+            rrings=self.p_rrings.get_int(3) or 3,
+            rwidth=self.p_rwidth.get_float(3.5) or 3.5,
+            rdecay=self.p_rdecay.get_float(0.6) or 0.6,
+            rlife=self.p_rlife.get_float(1.6) or 1.6,
             drums=self.v_drums.get(), chords=self.v_chords.get(),
             bpm=self.p_bpm.get_float(120) or 120,
             timing=self.v_timing.get(), grid=self.v_grid.get(),
@@ -791,6 +853,10 @@ class App(tk.Tk):
             max_drums=opts['max_drums'],
             bpm_lo=opts['bpm_lo'], bpm_hi=opts['bpm_hi'],
             corr_r_min=opts['corr'], corr_max_size=opts['chord_size'],
+            n_chord_groups=opts['n_chord_groups'],
+            n_melodic_ensembles=opts['n_melodic_ensembles'],
+            melodic_method=opts['melodic_method'],
+            max_cells_per_ensemble=opts['max_cells_per_ensemble'],
             enable_drums=opts['drums'], enable_chords=opts['chords'],
             log=lambda m: self._log('  ' + m))
         self.result = res
@@ -1076,7 +1142,10 @@ class App(tk.Tk):
             self._log('── rendering blink video', 'info')
             video_out.render_blink_video(
                 self.rec, self.result, out, notes=notes,
-                source=opts['blink_source'],
+                source=opts['blink_source'], style=opts['style'],
+                ripple_speed=opts['rspeed'], ripple_wavelength=opts['rwave'],
+                ripple_rings=opts['rrings'], ripple_width=opts['rwidth'],
+                ripple_decay=opts['rdecay'], ripple_lifetime=opts['rlife'],
                 bpm=opts['bpm'], speed=opts['speed'],
                 timing=opts['timing'], grid=opts['grid'],
                 strength=opts['strength'], swing=opts['swing'],
