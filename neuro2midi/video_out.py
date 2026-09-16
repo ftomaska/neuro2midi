@@ -261,6 +261,7 @@ def render_blink_video(rec, result, output_path: str, *,
                        ripple_profile: str = 'line',
                        ripple_wash: float = 0.3,
                        ripple_opacity: float = 0.55,
+                       mask_wash: float = 0.45,
                        bpm: float = 120.0,
                        speed: float = 2.0,
                        timing: str = 'quantised',
@@ -379,8 +380,11 @@ def render_blink_video(rec, result, output_path: str, *,
         if not len(idx):
             continue
         mask_idx.append(idx)
-        cmap.append(np.array(colours.cell_colour(c, plo, phi),
-                             dtype=np.float32) / 255.0)
+        # the ROI fills are washed toward white as well, so a lit mask reads
+        # as a pale tint of its part rather than a saturated block
+        cmap.append(np.array(
+            colours.wash(colours.cell_colour(c, plo, phi), mask_wash),
+            dtype=np.float32) / 255.0)
         rows.append(c.index)
     if not mask_idx:
         raise ValueError('Playing cells have no pixels in stat.npy.')

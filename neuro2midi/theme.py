@@ -9,6 +9,10 @@ otherwise we fall back to the light-weight versions defined here.
 import tkinter as tk
 from tkinter import filedialog
 
+import numpy as np
+
+from .colours import hex_of, over
+
 # ── Palette (matches roi_blink_overlay.py) ───────────────────────────────────
 DARK_BG  = '#0d0f14'
 PANEL_BG = '#13161e'
@@ -204,3 +208,109 @@ class FileRow(tk.Frame):
     def set_status(self, state):
         self.dot.config(fg={'ok': ACCENT, 'err': DANGER,
                             'warn': WARN}.get(state, BORDER))
+
+
+class RipplePreview(tk.Frame):
+    """
+    A small looping animation of one ripple, so wave speed and opacity can be
+    judged by eye instead of by rendering a video and watching it back.
+
+    Tk's canvas has no alpha channel, so transparency is faked by blending the
+    stroke colour against the background it sits on — which is exactly what the
+    renderer's screen-blend does against a dark field, so what you see here
+    tracks what you get.
+    """
+
+    # the preview window covers this many IMAGE pixels across, so wave speed
+    # in px/s means the same thing here as it does in the render
+    SPAN_PX = 320.0
+    FPS = 25
+
+    def __init__(self, parent, get_params, width=326, height=150, **kw):
+        super().__init__(parent, bg=PANEL_BG, **kw)
+        self.get_params = get_params
+        self.canvas = tk.Canvas(self, bg='#0a0c12', height=height,
+                                highlightthickness=1,
+                                highlightbackground=BORDER)
+        self.canvas.pack(fill='x')
+        self._t = 0.0
+        self._running = False
+        self._after = None
+        self.canvas.bind('<Button-1>', lambda e: self.toggle())
+
+    # ── control ──
+    def start(self):
+        if not self._running:
+            self._running = True
+            self._tick()
+
+    def stop(self):
+        self._running = False
+        if self._after is not None:
+            try:
+                self.after_cancel(self._after)
+            except Exception:
+                pass
+            self._after = None
+
+    def toggle(self):
+        self.stop() if self._running else self.start()
+
+    # ── animation ──
+    def _tick(self):
+        if not self._running:
+            return
+        try:
+            self._draw()
+        except Exception:
+            pass
+        self._after = self.after(int(1000 / self.FPS), self._tick)
+
+    def _draw(self):
+        p = self.get_params() or {}
+        speed = float(p.get('speed', 65.0))
+        opacity = float(p.get('opacity', 0.55))
+        rings = max(1, int(p.get('rings', 3)))
+        wavelength = max(2.0, float(p.get('wavelength', 20.0)))
+        decay = max(0.05, float(p.get('decay', 0.6)))
+        lifetime = max(0.1, float(p.get('lifetime', 1.6)))
+        colour = p.get('colour', (120, 220, 235))
+        mask_col = p.get('mask_colour', colour)
+
+        cv = self.canvas
+        cv.delete('all')
+        w = max(60, cv.winfo_width())
+        h = max(60, cv.winfo_height())
+        scale = w / self.SPAN_PX          # canvas px per image px
+        cx, cy = w / 2.0, h / 2.0
+        bg = (10, 12, 18)
+
+        # loop a little past the lifetime so there is a beat of rest
+        period = lifetime + 0.35
+        self._t = (self._t + 1.0 / self.FPS) % period
+        t = self._t
+
+        # the ROI mask, blinking with the same decay the render uses
+        mask_a = float(np.exp(-t / 0.55)) if t < lifetime else 0.0
+        if mask_a > 0.01:
+            r = 5.0 * scale + 3
+            cv.create_oval(cx - r, cy - r, cx + r, cy + r, outline='',
+                           fill=hex_of(over(mask_col, bg, 0.9 * mask_a)))
+
+        if t <= lifetime:
+            env = float(np.exp(-t / decay))
+            front = speed * t
+            for k in range(rings):
+                r_img = front - k * wavelength
+                if r_img <= 0:
+                    continue
+                a = env * opacity / (1.0 + k)
+                if a < 0.01:
+                    continue
+                r = r_img * scale
+                cv.create_oval(cx - r, cy - r, cx + r, cy + r,
+                               outline=hex_of(over(colour, bg, a)), width=1)
+
+        cv.create_text(6, h - 8, anchor='w', fill=MUTED, font=('Courier', 8),
+                       text=f'{speed:.0f} px/s · opacity {opacity:.2f} · '
+                            f'{rings} rings   (click to pause)')

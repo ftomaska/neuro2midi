@@ -27,7 +27,8 @@ from .theme import (ACCENT, ACCENT2, BORDER, BTN_PRIMARY_ABG, BTN_PRIMARY_BG,
                     BTN_SECONDARY_FG, BTN_UTIL_ABG, BTN_UTIL_BG, BTN_UTIL_FG,
                     DANGER, DARK_BG, FIELD_BG, LBL_FONT, MONO_FONT, MUTED,
                     PANEL_BG, ROLE_COLOURS, TEXT, UI_FONT, WARN, FileRow,
-                    ParamRow, SectionLabel, SliderRow, mk_button)
+                    ParamRow, RipplePreview, SectionLabel, SliderRow,
+                    mk_button)
 
 try:
     from PIL import Image, ImageTk
@@ -36,6 +37,21 @@ except Exception:
     HAVE_PIL = False
 
 ROLES = ('off', 'drum', 'chord', 'melody')
+
+
+def _open_file(path):
+    """Best-effort 'show me this file' — never fatal if it does not work."""
+    import subprocess
+    import sys as _sys
+    try:
+        if _sys.platform == 'darwin':
+            subprocess.Popen(['open', path])
+        elif os.name == 'nt':
+            os.startfile(path)      # noqa: S606
+        else:
+            subprocess.Popen(['xdg-open', path])
+    except Exception:
+        pass
 
 
 _hex = colours.hex_of
@@ -70,6 +86,8 @@ class App(tk.Tk):
         self._paths = {}
         self._build_ui()
         self.after(80, self._poll)
+        self.after(300, lambda: getattr(self, 'ripple_preview', None)
+                   and self.ripple_preview.start())
         self._log('Load a suite2p folder to begin.', 'info')
         if not HAVE_PIL:
             self._log('Pillow not installed — the ROI canvas is disabled. '
@@ -392,6 +410,12 @@ class App(tk.Tk):
         self.s_rwash.pack(**pad)
         self.s_ropacity = SliderRow(f, 'wave opacity', 0.05, 1.0, 0.55)
         self.s_ropacity.pack(**pad)
+        self.s_maskwash = SliderRow(f, 'mask pastel', 0.0, 0.9, 0.45)
+        self.s_maskwash.pack(**pad)
+
+        # live loop so speed and opacity can be set by eye
+        self.ripple_preview = RipplePreview(f, self._preview_params)
+        self.ripple_preview.pack(fill='x', padx=12, pady=(6, 2))
         rrow3 = tk.Frame(f, bg=PANEL_BG)
         rrow3.pack(**pad)
         self.p_rdecay = ParamRow(rrow3, 'fade (s)', '0.6', width=5)
@@ -423,6 +447,11 @@ class App(tk.Tk):
                          'keeps the overlapping head of the bounce.',
                  bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
                  justify='left', wraplength=326).pack(**pad)
+        self.v_previewfirst = tk.BooleanVar(value=True)
+        self._check(f, 'render a short preview first',
+                    self.v_previewfirst).pack(**pad)
+        self.p_previewsec = ParamRow(f, 'preview length (s)', '12', width=8)
+        self.p_previewsec.pack(**pad)
         self.prog = ttk.Progressbar(f, mode='determinate', maximum=100)
         self.prog.pack(fill='x', padx=12, pady=(2, 2))
         mk_button(f, '🎥  Render video', BTN_SECONDARY_BG, BTN_SECONDARY_FG,
@@ -647,6 +676,9 @@ class App(tk.Tk):
             style=self.v_style.get(),
             rspeed=self.p_rspeed.get_float(65.0) or 65.0,
             ropacity=self.s_ropacity.get(),
+            maskwash=self.s_maskwash.get(),
+            preview_first=self.v_previewfirst.get(),
+            preview_seconds=self.p_previewsec.get_float(12.0) or 12.0,
             rwave=self.p_rwave.get_float(20.0) or 20.0,
             rrings=self.p_rrings.get_int(3) or 3,
             rwidth=self.p_rwidth.get_float(1.1) or 1.1,
@@ -1158,6 +1190,25 @@ class App(tk.Tk):
 
         self._thread(job)
 
+    # ── live ripple preview ──────────────────────────────────────────────────
+
+    def _preview_params(self):
+        """Read by the looping preview widget, ~25x a second."""
+        try:
+            wash = self.s_rwash.get()
+            base = colours.wash((120, 220, 235), wash)
+            mask = colours.wash((120, 220, 235), self.s_maskwash.get())
+            return dict(
+                speed=self.p_rspeed.get_float(65.0) or 65.0,
+                opacity=self.s_ropacity.get(),
+                rings=self.p_rrings.get_int(3) or 3,
+                wavelength=self.p_rwave.get_float(20.0) or 20.0,
+                decay=self.p_rdecay.get_float(0.6) or 0.6,
+                lifetime=self.p_rlife.get_float(1.6) or 1.6,
+                colour=base, mask_colour=mask)
+        except Exception:
+            return {}
+
     # ── render the blink video ───────────────────────────────────────────────
 
     def _render_video(self):
@@ -1184,30 +1235,66 @@ class App(tk.Tk):
         notes = list(self.notes)
 
         def job():
+            if opts['preview_first']:
+                # A short clip first, so a look can be rejected in seconds
+                # rather than after the whole render.
+                prev = os.path.splitext(out)[0] + '_preview.mp4'
+                secs = max(1.0, float(opts['preview_seconds']))
+                self._log(f'── preview: first {secs:.0f}s of video', 'info')
+                self._render_once(prev, notes, opts,
+                                  limit_minutes=(secs * opts['speed']) / 60.0)
+                self._log(f'preview ready → {prev}', 'ok')
+                _open_file(prev)
+                if not self._ask_continue(prev):
+                    self._log('stopped after the preview — adjust and rerun',
+                              'warn')
+                    return
             self._log('── rendering blink video', 'info')
-            video_out.render_blink_video(
-                self.rec, self.result, out, notes=notes,
-                source=opts['blink_source'], style=opts['style'],
-                ripple_speed=opts['rspeed'], ripple_wavelength=opts['rwave'],
-                ripple_rings=opts['rrings'], ripple_width=opts['rwidth'],
-                ripple_decay=opts['rdecay'], ripple_lifetime=opts['rlife'],
-                ripple_profile=opts['rprofile'], ripple_wash=opts['rwash'],
-                ripple_opacity=opts['ropacity'],
-                bpm=opts['bpm'], speed=opts['speed'],
-                timing=opts['timing'], grid=opts['grid'],
-                strength=opts['strength'], swing=opts['swing'],
-                tau_rise=opts['tau_rise'], tau_decay=opts['tau_decay'],
-                gain=opts['vgain'], show_inactive=opts['show_inactive'],
-                tail_seconds=opts['tail'], limit_minutes=opts['limit_min'],
-                progress_cb=self._progress,
-                log=lambda m: self._log('  ' + m))
+            self._render_once(out, notes, opts,
+                              limit_minutes=opts['limit_min'])
             self._log(f'video ready → {out}', 'ok')
-            # hand it straight to the sync panel
             self._ui(lambda: self.row_video.var.set(out))
             self._ui(lambda: self.row_video.set_status('ok'))
             self._ui(lambda: self.prog.config(value=0))
 
         self._thread(job)
+
+    def _render_once(self, path, notes, opts, limit_minutes):
+        video_out.render_blink_video(
+                self.rec, self.result, path, notes=notes,
+                source=opts['blink_source'], style=opts['style'],
+                ripple_speed=opts['rspeed'], ripple_wavelength=opts['rwave'],
+                ripple_rings=opts['rrings'], ripple_width=opts['rwidth'],
+                ripple_decay=opts['rdecay'], ripple_lifetime=opts['rlife'],
+                ripple_profile=opts['rprofile'], ripple_wash=opts['rwash'],
+                ripple_opacity=opts['ropacity'], mask_wash=opts['maskwash'],
+                bpm=opts['bpm'], speed=opts['speed'],
+                timing=opts['timing'], grid=opts['grid'],
+                strength=opts['strength'], swing=opts['swing'],
+                tau_rise=opts['tau_rise'], tau_decay=opts['tau_decay'],
+                gain=opts['vgain'], show_inactive=opts['show_inactive'],
+                tail_seconds=opts['tail'], limit_minutes=limit_minutes,
+                progress_cb=self._progress,
+                log=lambda m: self._log('  ' + m))
+
+    def _ask_continue(self, preview_path):
+        """Ask on the MAIN thread whether the full render should go ahead."""
+        answer = {}
+        done = threading.Event()
+
+        def ask():
+            try:
+                answer['go'] = messagebox.askyesno(
+                    'Preview rendered',
+                    f'Preview saved as:\n{os.path.basename(preview_path)}\n\n'
+                    'Continue with the full render?')
+            except Exception:
+                answer['go'] = True
+            done.set()
+
+        self._ui(ask)
+        done.wait(timeout=600)
+        return bool(answer.get('go', False))
 
     def _progress(self, frac, msg):
         self._ui(lambda: self.prog.config(value=100 * float(frac)))

@@ -202,8 +202,16 @@ alone.
 
 The waves default to 65 px/s and **0.55 opacity** so they stay a background
 texture — the blinking masks tell you which cell fired, the ripples carry the
-motion without competing for attention. Both are sliders; push the opacity up
-if you want the rings to dominate.
+motion without competing for attention. The ROI fills are washed pastel
+(**mask pastel**, 0.45) for the same reason: a lit mask reads as a pale tint
+of its part rather than a saturated block.
+
+A **looping preview** sits under those sliders and animates one ripple
+continuously, following speed, opacity, rings, spacing, fade and reach as you
+move them. Tk's canvas has no alpha channel, so it fakes transparency by
+pre-blending the stroke against the background it sits on — which is what the
+renderer's screen-blend does against a dark field, so what you see tracks what
+you get. Click it to pause.
 
 Rings are drawn as **hairline vector strokes** by default — a triangular
 anti-aliased kernel about a pixel wide, crisp at the crest and gone within a
@@ -239,8 +247,13 @@ moment at the end for the last transient to fade rather than cutting hard.
 
 ### Previewing without rendering everything
 
-**Preview limit (min)** renders only the first N minutes, so judging a look
-costs seconds rather than the whole recording. 0 renders everything.
+**Render a short preview first** (on by default) renders a few seconds, opens
+it, and asks before committing to the full render — so a look you don't like
+costs seconds instead of minutes. The preview length is in seconds of *video*,
+so it means the same thing whatever the playback speed.
+
+**Preview limit (min)** is the separate, coarser control: it caps the full
+render to the first N minutes of the recording. 0 renders everything.
 
 Both the clip and the full bounce start at recording time zero, so no offset
 is ever introduced — the clip is simply the head of the same timeline. The
@@ -329,8 +342,8 @@ are thresholded from dF/F.
 ## Tests
 
 ```bash
-python tests/test_pipeline.py                    # 147 checks
-xvfb-run -a python tests/test_gui.py             # 41 checks, drives the real GUI
+python tests/test_pipeline.py                    # 152 checks
+xvfb-run -a python tests/test_gui.py             # 50 checks, drives the real GUI
 ```
 
 The suite builds a synthetic recording with known structure planted in it —

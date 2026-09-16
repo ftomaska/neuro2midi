@@ -47,6 +47,8 @@ def main():
     appmod.messagebox.showwarning = lambda *a, **k: print(f'  [dialog] {a}')
     appmod.messagebox.showerror = lambda *a, **k: print(f'  [dialog] {a}')
     appmod.messagebox.showinfo = lambda *a, **k: None
+    appmod.messagebox.askyesno = lambda *a, **k: False   # stop after preview
+    appmod._open_file = lambda p: None                   # no player in CI
 
     tmp = tempfile.mkdtemp(prefix='n2m_gui_')
     syn = os.path.join(tmp, 'suite2p')
@@ -232,6 +234,61 @@ def main():
     pump(app, 2)
     check('opening the gate brings the cells back',
           not any(c.excluded for c in app.result.cells))
+
+
+    # ── live ripple preview + preview-first render ──
+    check('ripple preview widget exists',
+          hasattr(app, 'ripple_preview')
+          and app.ripple_preview.winfo_exists() == 1)
+    app.ripple_preview.start()
+    pump(app, 1.5)
+    drawn = len(app.ripple_preview.canvas.find_all())
+    check('the preview loop draws rings', drawn > 1, f'{drawn} items')
+    p0 = app.ripple_preview._t
+    pump(app, 0.6)
+    check('the preview animates', app.ripple_preview._t != p0,
+          f'phase {p0:.2f} -> {app.ripple_preview._t:.2f}')
+    app.p_rspeed.set('120')
+    app.s_ropacity.set(0.9)
+    pump(app, 0.5)
+    params = app._preview_params()
+    check('the preview follows the sliders',
+          params['speed'] == 120.0 and abs(params['opacity'] - 0.9) < 0.01,
+          f"{params['speed']} px/s, opacity {params['opacity']}")
+    app.ripple_preview.toggle()
+    check('the preview can be paused', not app.ripple_preview._running)
+    app.ripple_preview.start()
+    app.p_rspeed.set('65')
+    app.s_ropacity.set(0.55)
+
+    # preview-first: render the short clip, then stop (askyesno stubbed False)
+    vid = os.path.join(tmp, 'gui_render.mp4')
+    appmod.filedialog.asksaveasfilename = lambda **kw: vid
+    app.v_previewfirst.set(True)
+    app.p_previewsec.set('2')
+    app.p_speed.set('2.0')
+    app.s_kurt.set(0)
+    app._render_video()
+    ok = pump(app, 120, lambda: not app._busy
+              and os.path.isfile(os.path.splitext(vid)[0] + '_preview.mp4'))
+    prev_path = os.path.splitext(vid)[0] + '_preview.mp4'
+    if not (ok and os.path.isfile(prev_path)):
+        print('--- app log (render) ---')
+        print(app.log.get('1.0', 'end')[-1800:])
+    check('preview clip is rendered first', ok and os.path.isfile(prev_path),
+          f'{os.path.getsize(prev_path) if os.path.isfile(prev_path) else 0} bytes')
+    check('declining the prompt skips the full render',
+          not os.path.isfile(vid), 'full render correctly not started')
+
+    # now accept, and the full render should follow
+    appmod.messagebox.askyesno = lambda *a, **k: True
+    app.p_limit.set('0.2')
+    app._render_video()
+    ok = pump(app, 180, lambda: not app._busy and os.path.isfile(vid))
+    check('accepting runs the full render', ok and os.path.isfile(vid),
+          f'{os.path.getsize(vid) if os.path.isfile(vid) else 0} bytes')
+    check('the rendered video is handed to the sync panel',
+          app.row_video.get() == vid)
 
     # ── screenshot for the record ──
     shot = os.path.join(os.path.dirname(os.path.abspath(__file__)),

@@ -18,7 +18,8 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from neuro2midi import analysis as an          # noqa: E402
-from neuro2midi import av_sync, midi_out, s2p_io, video_out  # noqa: E402
+from neuro2midi import (av_sync, colours, midi_out,  # noqa: E402
+                        s2p_io, video_out)
 from tests.make_synthetic import (CHORD, JITTERED, NOISY, PERIODIC,  # noqa: E402
                                   RHYTHMIC, SPARSE)
 from tests import make_synthetic                # noqa: E402
@@ -499,6 +500,22 @@ def main():
     check('default wave opacity is partial',
           0 < sig.parameters['ripple_opacity'].default < 1.0,
           str(sig.parameters['ripple_opacity'].default))
+
+    # masks are pastel too
+    import inspect as _insp
+    _sig = _insp.signature(video_out.render_blink_video)
+    check('ROI masks are washed pastel by default',
+          0 < _sig.parameters['mask_wash'].default < 1.0,
+          str(_sig.parameters['mask_wash'].default))
+    _pastel = colours.wash((74, 240, 176), 0.45)
+    check('the pastel wash lifts a colour without whiting it out',
+          min(_pastel) > 130 and (max(_pastel) - min(_pastel)) > 60,
+          str(tuple(round(v) for v in _pastel)))
+    check('wash(0) is a no-op',
+          colours.wash((10, 20, 30), 0.0) == (10.0, 20.0, 30.0))
+    check('wash(1) is white', colours.wash((10, 20, 30), 1.0) == (255.0,) * 3)
+    check('over() fakes alpha against a background',
+          colours.over((255, 255, 255), (0, 0, 0), 0.5) == (127.5,) * 3)
 
     check('bigger events also travel further',
           f3.reach(1.0) > f3.reach(0.2),

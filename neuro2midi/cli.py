@@ -120,6 +120,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help='0 = full colour, 1 = white (default 0.3, pale)')
     g.add_argument('--ripple-opacity', type=float, default=0.55,
                    help='how solid the waves are, 0-1 (default 0.55)')
+    g.add_argument('--mask-wash', type=float, default=0.45,
+                   help='pastel the ROI masks toward white, 0-1 '
+                        '(default 0.45)')
+    g.add_argument('--preview-seconds', type=float, default=0.0,
+                   help='render a short preview clip first (0 = straight to '
+                        'the full render)')
     g.add_argument('--ripple-decay', type=float, default=0.6)
     g.add_argument('--ripple-lifetime', type=float, default=1.6)
     g.add_argument('--tau-rise', type=float, default=0.08)
@@ -208,6 +214,28 @@ def main(argv=None) -> int:
                         swing=args.swing, speed=args.speed,
                         track_mode=args.tracks, cells=result.cells, log=log)
 
+    if args.render_video and args.preview_seconds > 0:
+        from . import video_out as _vo
+        prev = os.path.splitext(args.render_video)[0] + '_preview.mp4'
+        log(f'-- preview: first {args.preview_seconds:g}s of video')
+        _vo.render_blink_video(
+            rec, result, prev, notes=notes, source=args.blink_source,
+            style=args.style, bpm=args.bpm or result.bpm_suggested,
+            speed=args.speed,
+            timing='realtime' if args.realtime else 'quantised',
+            grid=args.grid, strength=args.strength, swing=args.swing,
+            ripple_speed=args.ripple_speed,
+            ripple_wavelength=args.ripple_wavelength,
+            ripple_rings=args.ripple_rings, ripple_width=args.ripple_width,
+            ripple_profile=args.ripple_profile, ripple_wash=args.ripple_wash,
+            ripple_opacity=args.ripple_opacity, mask_wash=args.mask_wash,
+            ripple_decay=args.ripple_decay,
+            ripple_lifetime=args.ripple_lifetime,
+            tau_rise=args.tau_rise, tau_decay=args.tau_decay,
+            gain=args.brightness, show_inactive=not args.hide_inactive,
+            tail_seconds=args.tail,
+            limit_minutes=(args.preview_seconds * args.speed) / 60.0, log=log)
+
     if args.render_video:
         from . import video_out
         video_out.render_blink_video(
@@ -217,7 +245,7 @@ def main(argv=None) -> int:
             ripple_wavelength=args.ripple_wavelength,
             ripple_rings=args.ripple_rings, ripple_width=args.ripple_width,
             ripple_profile=args.ripple_profile, ripple_wash=args.ripple_wash,
-            ripple_opacity=args.ripple_opacity,
+            ripple_opacity=args.ripple_opacity, mask_wash=args.mask_wash,
             ripple_decay=args.ripple_decay,
             ripple_lifetime=args.ripple_lifetime,
             bpm=args.bpm or result.bpm_suggested, speed=args.speed,
