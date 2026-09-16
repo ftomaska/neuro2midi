@@ -71,18 +71,40 @@ def load_sidecar(midi_or_json: str) -> dict:
         return {}
 
 
+def load_video_sidecar(video_path: str) -> dict:
+    """Read the render metadata written next to a rendered .mp4, if present."""
+    side = os.path.splitext(video_path)[0] + '.json'
+    if not os.path.isfile(side):
+        return {}
+    try:
+        with open(side) as fh:
+            data = json.load(fh)
+        return data if 'frames' in data or 'style' in data else {}
+    except Exception:
+        return {}
+
+
 def check_alignment(audio_path: str, video_path: str, meta: dict,
-                    ffmpeg: str | None = None) -> dict:
+                    ffmpeg: str | None = None,
+                    video_meta: dict | None = None) -> dict:
     """
     Compare the bounce against what the MIDI export predicted.
     Returns a report dict; `warnings` is a list of human-readable strings.
+
+    A video rendered with a preview limit is SHORTER than the bounce on
+    purpose. Both still start at recording time 0, so the overlap is simply
+    the first N minutes and a length difference is expected, not a fault.
     """
     ffmpeg = ffmpeg or find_ffmpeg()
     a = probe_duration(audio_path, ffmpeg)
     v = probe_duration(video_path, ffmpeg)
+    if video_meta is None:
+        video_meta = load_video_sidecar(video_path)
+    is_clip = bool(video_meta.get('is_clip'))
     expected = meta.get('length_seconds_audio')
     report = {'audio_duration': a, 'video_duration': v,
-              'expected_audio': expected, 'ratio': None, 'warnings': []}
+              'expected_audio': expected, 'ratio': None,
+              'is_clip': is_clip, 'warnings': []}
 
     if a and expected:
         ratio = a / expected
@@ -93,9 +115,18 @@ def check_alignment(audio_path: str, video_path: str, meta: dict,
                 f'({ratio:.2f}x). Check the Ableton tempo is '
                 f'{meta.get("bpm", "?")} BPM and that you exported from bar 1.')
     if a and v and abs(a - v) > 1.0:
-        report['warnings'].append(
-            f'Audio ({a:.1f}s) and video ({v:.1f}s) differ by '
-            f'{abs(a - v):.1f}s — the tail will be cut or padded.')
+        if is_clip and a > v:
+            report['warnings'].append(
+                f'Video is a {v:.1f}s preview clip of a {a:.1f}s bounce — '
+                f'the first {v:.1f}s of audio will be used. This is expected.')
+        elif is_clip and a < v:
+            report['warnings'].append(
+                f'Bounce ({a:.1f}s) is SHORTER than the preview clip '
+                f'({v:.1f}s) — the tail of the video will be silent.')
+        else:
+            report['warnings'].append(
+                f'Audio ({a:.1f}s) and video ({v:.1f}s) differ by '
+                f'{abs(a - v):.1f}s — the tail will be cut or padded.')
     if not a:
         report['warnings'].append(f'Could not read a duration from {os.path.basename(audio_path)}.')
     if not v:
@@ -195,6 +226,9 @@ def mux(video_path: str, audio_path: str, out_path: str, *,
 
     cmd += [out_path]
 
+    if fit == 'video' and v_dur and a_dur and a_dur > v_dur + 0.5:
+        log(f'clipping the overlap: keeping the first {v_dur:.1f}s of a '
+            f'{a_dur:.1f}s bounce (both start at the same origin)')
     log('ffmpeg: ' + ' '.join(os.path.basename(c) if os.path.sep in c else c
                               for c in cmd[1:]))
     res = _run(cmd)

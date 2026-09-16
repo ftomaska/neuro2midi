@@ -410,6 +410,17 @@ class App(tk.Tk):
                     self.v_showoff).pack(**pad)
         self.p_tail = ParamRow(f, 'tail (s)', '1.5', width=8)
         self.p_tail.pack(**pad)
+        self.p_limit = ParamRow(f, 'preview limit (min)', '0', width=8)
+        self.p_limit.pack(**pad)
+        self.v_limitmidi = tk.BooleanVar(value=False)
+        self._check(f, 'apply the limit to the MIDI export too',
+                    self.v_limitmidi).pack(**pad)
+        tk.Label(f, text='Render only the first N minutes so you are not '
+                         'waiting on the whole recording. 0 = everything. '
+                         'Both clips start at time 0, so the sync step just '
+                         'keeps the overlapping head of the bounce.',
+                 bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
+                 justify='left', wraplength=326).pack(**pad)
         self.prog = ttk.Progressbar(f, mode='determinate', maximum=100)
         self.prog.pack(fill='x', padx=12, pady=(2, 2))
         mk_button(f, '🎥  Render video', BTN_SECONDARY_BG, BTN_SECONDARY_FG,
@@ -664,6 +675,8 @@ class App(tk.Tk):
             vgain=self.s_gain.get(),
             show_inactive=self.v_showoff.get(),
             tail=self.p_tail.get_float(1.5) or 0.0,
+            limit_min=self.p_limit.get_float(0.0) or 0.0,
+            limit_midi=self.v_limitmidi.get(),
         )
 
     # ── loading ──────────────────────────────────────────────────────────────
@@ -1035,6 +1048,8 @@ class App(tk.Tk):
             chord_merge=opts['merge'],
             chord_full_voicing=opts['voicing'],
             chord_spread=opts['spread'],
+            limit_seconds=(opts['limit_min'] * 60.0
+                           if opts.get('limit_midi') else 0.0),
             log=lambda m: self._log('  ' + m))
         self._refresh_pianoroll()
 
@@ -1179,7 +1194,7 @@ class App(tk.Tk):
                 strength=opts['strength'], swing=opts['swing'],
                 tau_rise=opts['tau_rise'], tau_decay=opts['tau_decay'],
                 gain=opts['vgain'], show_inactive=opts['show_inactive'],
-                tail_seconds=opts['tail'],
+                tail_seconds=opts['tail'], limit_minutes=opts['limit_min'],
                 progress_cb=self._progress,
                 log=lambda m: self._log('  ' + m))
             self._log(f'video ready → {out}', 'ok')
@@ -1215,6 +1230,8 @@ class App(tk.Tk):
             meta = self.meta or av_sync.load_sidecar(
                 self._default_out('.json'))
             rep = av_sync.check_alignment(audio, video, meta)
+            if rep.get('is_clip'):
+                self._log('  video is a preview clip — comparing the overlap')
             self._log(f'  video {rep["video_duration"] or "?"}s · '
                       f'audio {rep["audio_duration"] or "?"}s · '
                       f'expected {rep["expected_audio"] or "?"}s')

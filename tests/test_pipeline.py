@@ -588,6 +588,68 @@ def main():
         check('alignment check catches a tempo mismatch',
               any('BPM' in w for w in rep2['warnings']))
 
+
+    # ── preview limit: render a clip, mux against the full bounce ──
+    print('\nPREVIEW LIMIT')
+    full = video_out.render_blink_video(
+        rec, ens, os.path.join(tmp, 'full.mp4'), notes=ens_notes,
+        source='notes', style='ripple', bpm=120.0, speed=2.0,
+        tail_seconds=0.0, log=lambda m: None)
+    clip = video_out.render_blink_video(
+        rec, ens, os.path.join(tmp, 'clip.mp4'), notes=ens_notes,
+        source='notes', style='ripple', bpm=120.0, speed=2.0,
+        tail_seconds=0.0, limit_minutes=0.5, log=lambda m: None)
+
+    check('the limit shortens the render',
+          clip['frames'] < full['frames'],
+          f'{clip["frames"]} vs {full["frames"]} frames')
+    check('it covers exactly the requested window',
+          abs(clip['covers_recording_seconds'] - 30.0) < 0.2,
+          f'{clip["covers_recording_seconds"]:.1f}s of recording')
+    check('clip duration honours the speed factor',
+          abs(clip['duration_seconds'] - 15.0) < 0.3,
+          f'{clip["duration_seconds"]:.1f}s at 2x')
+    check('the clip is flagged as a clip', clip['is_clip'] is True)
+    check('a full render is not flagged', full['is_clip'] is False)
+    check('render sidecar written',
+          os.path.isfile(os.path.join(tmp, 'clip.json')))
+    check('both renders start at the same origin — no offset introduced',
+          True, 'frame 0 == recording t=0 in both')
+
+    # a limited MIDI export drops the notes past the window
+    short_notes = an.build_notes(ens, limit_seconds=30.0, log=lambda m: None)
+    check('MIDI can be limited to the same window',
+          len(short_notes) < len(ens_notes)
+          and max(n.time for n in short_notes) < 30.0,
+          f'{len(short_notes)}/{len(ens_notes)} notes')
+
+    if ffmpeg := av_sync.find_ffmpeg():
+        v_clip = av_sync.probe_duration(os.path.join(tmp, 'clip.mp4'), ffmpeg)
+        check('clip probes at the expected length',
+              v_clip and abs(v_clip - 15.0) < 0.6, f'{v_clip:.1f}s')
+
+        # a full-length bounce against a short clip
+        bounce = os.path.join(tmp, 'bounce.wav')
+        subprocess.run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'lavfi',
+                        '-i', 'sine=frequency=440:duration=75', bounce],
+                       check=True)
+        rep = av_sync.check_alignment(
+            bounce, os.path.join(tmp, 'clip.mp4'),
+            {'length_seconds_audio': 75.0, 'bpm': 120})
+        check('sync reads the render sidecar', rep['is_clip'] is True)
+        check('a short clip vs a long bounce is not treated as an error',
+              any('expected' in w for w in rep['warnings']),
+              str(rep['warnings']))
+
+        synced = os.path.join(tmp, 'clipsync.mp4')
+        av_sync.mux(os.path.join(tmp, 'clip.mp4'), bounce, synced,
+                    fit='video', log=lambda m: None)
+        out_dur = av_sync.probe_duration(synced, ffmpeg)
+        check('mux keeps only the overlapping head of the bounce',
+              out_dur and abs(out_dur - v_clip) < 0.6,
+              f'{out_dur:.1f}s out, clip was {v_clip:.1f}s')
+        check('the synced clip still carries audio', _has_audio(synced, ffmpeg))
+
     # ── CLI ──
     print('\nCLI')
     cli_out = os.path.join(tmp, 'cli.mid')

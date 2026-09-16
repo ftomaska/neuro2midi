@@ -125,6 +125,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument('--brightness', type=float, default=1.0)
     g.add_argument('--hide-inactive', action='store_true')
     g.add_argument('--tail', type=float, default=1.5)
+    g.add_argument('--limit-minutes', type=float, default=0.0,
+                   help='render only the first N minutes (0 = all)')
+    g.add_argument('--limit-midi', action='store_true',
+                   help='apply --limit-minutes to the MIDI export as well')
 
     g = p.add_argument_group('video sync')
     g.add_argument('--mux', action='store_true', help='mux audio onto video')
@@ -191,7 +195,10 @@ def main(argv=None) -> int:
 
     notes = an.build_notes(result, gate_seconds=args.gate,
                            chord_merge=args.merge,
-                           chord_spread=not args.no_spread, log=log)
+                           chord_spread=not args.no_spread,
+                           limit_seconds=(args.limit_minutes * 60.0
+                                          if args.limit_midi else 0.0),
+                           log=log)
     out = args.out or os.path.join(rec.source_dir or '.', 'neuro2midi.mid')
     midi_out.write_midi(out, notes, bpm=args.bpm or result.bpm_suggested,
                         timing='realtime' if args.realtime else 'quantised',
@@ -215,7 +222,8 @@ def main(argv=None) -> int:
             grid=args.grid, strength=args.strength, swing=args.swing,
             tau_rise=args.tau_rise, tau_decay=args.tau_decay,
             gain=args.brightness, show_inactive=not args.hide_inactive,
-            tail_seconds=args.tail, log=log)
+            tail_seconds=args.tail, limit_minutes=args.limit_minutes,
+            log=log)
     return 0
 
 

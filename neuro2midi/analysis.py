@@ -838,6 +838,7 @@ def build_notes(result: AnalysisResult, *,
                 chord_full_voicing: bool = True,
                 chord_spread: bool = True,
                 include_roles=('drum', 'chord', 'melody'),
+                limit_seconds: float = 0.0,
                 log=print) -> list:
     """
     Convert classified cells + event times into NoteEvents (still in recording
@@ -926,6 +927,12 @@ def build_notes(result: AnalysisResult, *,
                                       else decay_tau * 1.5, 0.02, gate_max)),
                         'chords', i, g,
                         _ens_label('Chord', g, result.n_primary_groups)))
+
+    if limit_seconds and limit_seconds > 0:
+        before = len(notes)
+        notes = [nv for nv in notes if nv.time < limit_seconds]
+        log(f'limited to the first {limit_seconds / 60.0:.2f} min '
+            f'({len(notes)}/{before} notes)')
 
     notes.sort(key=lambda nv: (nv.time, nv.pitch))
     log(f'built {len(notes)} notes '

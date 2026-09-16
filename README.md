@@ -231,6 +231,23 @@ the video and the bounce come out the same length by construction. τ rise and
 decay shape the blink envelope, brightness scales it, and the tail adds a
 moment at the end for the last transient to fade rather than cutting hard.
 
+### Previewing without rendering everything
+
+**Preview limit (min)** renders only the first N minutes, so judging a look
+costs seconds rather than the whole recording. 0 renders everything.
+
+Both the clip and the full bounce start at recording time zero, so no offset
+is ever introduced — the clip is simply the head of the same timeline. The
+sync step reads a sidecar written next to the .mp4, recognises the video as a
+deliberate clip, and keeps the overlapping head of the audio rather than
+complaining that the two lengths differ. So the normal loop is: limit the
+render, bounce the *full* piece from Ableton once, and mux — you get the first
+N minutes with the right music under it.
+
+Tick **apply the limit to the MIDI export too** if you would rather keep the
+Ableton project short as well; leave it off to keep the full arrangement and
+let the mux do the clipping.
+
 Render, and the file is handed straight to the sync panel below.
 
 ## Syncing the bounce to video
@@ -306,7 +323,7 @@ are thresholded from dF/F.
 ## Tests
 
 ```bash
-python tests/test_pipeline.py                    # 127 checks
+python tests/test_pipeline.py                    # 140 checks
 xvfb-run -a python tests/test_gui.py             # 41 checks, drives the real GUI
 ```
 

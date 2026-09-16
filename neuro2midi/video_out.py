@@ -273,6 +273,7 @@ def render_blink_video(rec, result, output_path: str, *,
                        base_dim: float = 0.55,
                        show_inactive: bool = True,
                        tail_seconds: float = 1.5,
+                       limit_minutes: float = 0.0,
                        quality: int = 8,
                        progress_cb=None,
                        cancel_event=None,
@@ -327,7 +328,18 @@ def render_blink_video(rec, result, output_path: str, *,
 
     # ── which cells blink, when ──
     n_cells = rec.n_cells
-    n_frames = rec.n_frames + int(round(max(0.0, tail_seconds) * fs))
+    # A preview limit cuts the render short so you are not waiting on the
+    # whole recording to judge a look. Both clips still start at t=0, so the
+    # bounce lines up against the shortened video without any offset.
+    limit_s = max(0.0, float(limit_minutes)) * 60.0
+    covered = min(rec.duration, limit_s) if limit_s > 0 else rec.duration
+    n_frames = int(round(covered * fs)) + int(round(max(0.0, tail_seconds) * fs))
+    n_frames = max(1, min(n_frames, rec.n_frames
+                          + int(round(max(0.0, tail_seconds) * fs))))
+    if limit_s > 0 and covered < rec.duration:
+        log(f'preview limit: first {covered / 60.0:.2f} min of '
+            f'{rec.duration / 60.0:.2f} min '
+            f'({covered / speed:.1f}s of video at {speed:g}x)')
     kern = build_kernel(tau_rise, tau_decay, fs)
 
     if source == 'notes':
@@ -350,6 +362,10 @@ def render_blink_video(rec, result, output_path: str, *,
 
     playing_idx = {c.index for c in playing}
     stamps = [s for s in stamps if s[1] in playing_idx]
+    if limit_s > 0:
+        # keep a little past the edge so a wave still crossing the boundary
+        # is not cut off mid-flight
+        stamps = [s for s in stamps if s[0] <= covered + max(2.0, tail_seconds)]
     traces = _impulse_traces(stamps, n_cells, n_frames, fs, kern, gain)
 
     # ── colours and pixel masks for the playing cells only ──
@@ -441,13 +457,24 @@ def render_blink_video(rec, result, output_path: str, *,
 
     prog(1.0, 'Done')
     meta = {'file': os.path.basename(output_path), 'style': style,
+            'limit_minutes': float(limit_minutes) or None,
+            'covers_recording_seconds': round(covered, 3),
+            'is_clip': bool(limit_s > 0 and covered < rec.duration),
             'frames': n_frames,
             'fps': round(fps_out, 4), 'speed': speed,
             'duration_seconds': round(n_frames / fps_out, 3),
             'cells_rendered': len(mask_idx), 'source': source,
             'blinks': len(stamps)}
+    side = os.path.splitext(output_path)[0] + '.json'
+    try:
+        import json
+        with open(side, 'w') as fh:
+            json.dump(meta, fh, indent=2)
+    except Exception:
+        pass
     log(f'wrote {os.path.basename(output_path)} '
-        f'({meta["duration_seconds"]:.1f}s)')
+        f'({meta["duration_seconds"]:.1f}s'
+        + (', clip' if meta['is_clip'] else ', full recording') + ')')
     return meta
 
 
