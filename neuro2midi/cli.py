@@ -71,6 +71,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help='keep only the N tightest chord groups (default 3)')
     g.add_argument('--melodic-ensembles', type=int, default=2,
                    help='split melodic cells into N ensembles (default 2)')
+    g.add_argument('--chord-alternates', type=int, default=2,
+                   help='extra runner-up chord groups as spare tracks')
+    g.add_argument('--melodic-alternates', type=int, default=2,
+                   help='extra melodic ensembles as spare tracks')
     g.add_argument('--melodic-split', default='register',
                    choices=['register', 'correlation', 'space'])
     g.add_argument('--max-per-ensemble', type=int, default=0,
@@ -108,7 +112,12 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument('--ripple-speed', type=float, default=95.0)
     g.add_argument('--ripple-wavelength', type=float, default=20.0)
     g.add_argument('--ripple-rings', type=int, default=3)
-    g.add_argument('--ripple-width', type=float, default=3.5)
+    g.add_argument('--ripple-width', type=float, default=1.1)
+    g.add_argument('--ripple-profile', default='line',
+                   choices=['line', 'gaussian'],
+                   help='hairline vector stroke (default) or soft glow')
+    g.add_argument('--ripple-wash', type=float, default=0.3,
+                   help='0 = full colour, 1 = white (default 0.3, pale)')
     g.add_argument('--ripple-decay', type=float, default=0.6)
     g.add_argument('--ripple-lifetime', type=float, default=1.6)
     g.add_argument('--tau-rise', type=float, default=0.08)
@@ -173,6 +182,8 @@ def main(argv=None) -> int:
         corr_r_min=args.corr, corr_max_size=args.chord_size,
         n_chord_groups=args.chord_ensembles,
         n_melodic_ensembles=args.melodic_ensembles,
+        n_chord_alternates=args.chord_alternates,
+        n_melodic_alternates=args.melodic_alternates,
         melodic_method=args.melodic_split,
         max_cells_per_ensemble=args.max_per_ensemble,
         enable_drums=not args.no_drums, enable_chords=not args.no_chords,
@@ -196,6 +207,7 @@ def main(argv=None) -> int:
             ripple_speed=args.ripple_speed,
             ripple_wavelength=args.ripple_wavelength,
             ripple_rings=args.ripple_rings, ripple_width=args.ripple_width,
+            ripple_profile=args.ripple_profile, ripple_wash=args.ripple_wash,
             ripple_decay=args.ripple_decay,
             ripple_lifetime=args.ripple_lifetime,
             bpm=args.bpm or result.bpm_suggested, speed=args.speed,

@@ -123,9 +123,12 @@ def write_midi(path: str, notes: list, *,
         if track_mode == 'per_group':
             if nv.track == 'drums':
                 return 'Drums'
+            # build_notes already worked out the destination name, including
+            # whether this voice is a primary or an alternate
+            if nv.label:
+                return nv.label
             if nv.track == 'chords':
                 return f'Chord {nv.group + 1}'
-            # melody notes carry their ensemble id in the same field
             return f'Melody {nv.group + 1}' if nv.group >= 0 else 'Melody'
         return {'drums': 'Drums', 'chords': 'Chords'}.get(nv.track, 'Melody')
 
@@ -136,6 +139,8 @@ def write_midi(path: str, notes: list, *,
     def sort_key(name):
         head = 0 if name.startswith('Drums') or name.endswith('drum') else (
             1 if name.startswith('Chord') else 2)
+        if ' alt ' in name:      # alternates sort after their primaries
+            head += 0.5
         # "Melody 10" must sort after "Melody 2", not between 1 and 2
         trailing = name.rsplit(' ', 1)[-1]
         return (head, name.rsplit(' ', 1)[0] if trailing.isdigit() else name,

@@ -96,7 +96,7 @@ class _RippleField:
     def __init__(self, shape, centroids, *, speed=90.0, width=4.0,
                  wavelength=18.0, n_rings=3, decay=0.55, lifetime=1.6,
                  amp_scales_reach=True, max_active=160,
-                 max_cached_cells=150):
+                 max_cached_cells=150, profile='line'):
         self.Ly, self.Lx = shape
         self.centroids = centroids
         self.speed = float(speed)
@@ -108,10 +108,13 @@ class _RippleField:
         self.amp_scales_reach = amp_scales_reach
         self.max_active = int(max_active)
         self.max_cached_cells = int(max_cached_cells)
+        self.profile = profile
         self._lut = None
+        self._band = None
 
         # furthest a wavefront can travel before it is culled
-        self.r_max = self.speed * self.lifetime + self.n_rings * self.wavelength
+        self.r_max = (self.speed * self.lifetime
+                      + self.n_rings * self.wavelength + 4.0)
         self._cache = {}
 
     def _geometry(self, cell):
@@ -189,7 +192,7 @@ class _RippleField:
             live.sort(key=lambda x: -x[0])
             live = live[:self.max_active]
 
-        band = 3.0 * self.width          # beyond this the Gaussian is nothing
+        band = self.band                 # beyond this the stroke is nothing
         for env, age, cell, amp in live:
             dist, flat = self._geometry(cell)
             if dist is None:
@@ -211,15 +214,33 @@ class _RippleField:
                 # screen-blend, so overlapping waves build up without clipping
                 rgb_flat[idx] = tile + (1.0 - tile) * lobe[:, None] * col[None, :]
 
+    @property
+    def band(self):
+        """Half-width of the stroke — how far from the crest it still paints."""
+        if self._band is None:
+            self._band = (self.width if self.profile == 'line'
+                          else 3.0 * self.width)
+        return self._band
+
     def _profile(self, d):
-        """Gaussian ring cross-section, from a lookup table rather than exp()."""
+        """
+        Ring cross-section, from a lookup table rather than exp() per pixel.
+
+        'line'      a triangular kernel one `width` wide — the anti-aliased
+                    hairline a vector renderer would draw, crisp at the crest
+                    and gone within a pixel or two.
+        'gaussian'  a soft glow, several pixels of falloff either side.
+        """
         if self._lut is None:
             n = 512
-            self._lut_band = 3.0 * self.width
-            xs = np.linspace(0.0, self._lut_band, n, dtype=np.float32)
-            self._lut = np.exp(-(xs * xs) /
-                               (2.0 * self.width * self.width)).astype(np.float32)
-            self._lut_scale = (n - 1) / self._lut_band
+            xs = np.linspace(0.0, self.band, n, dtype=np.float32)
+            if self.profile == 'line':
+                lut = np.clip(1.0 - xs / max(1e-6, self.width), 0.0, 1.0)
+                lut = lut ** 0.75      # slight lift so a 1px stroke still reads
+            else:
+                lut = np.exp(-(xs * xs) / (2.0 * self.width * self.width))
+            self._lut = lut.astype(np.float32)
+            self._lut_scale = (n - 1) / self.band
         i = np.abs(d) * self._lut_scale
         np.clip(i, 0, len(self._lut) - 1, out=i)
         return self._lut[i.astype(np.int32)]
@@ -230,12 +251,14 @@ def render_blink_video(rec, result, output_path: str, *,
                        source: str = 'notes',        # 'notes' | 'events'
                        style: str = 'blink',         # 'blink'|'ripple'|'both'
                        ripple_speed: float = 90.0,
-                       ripple_width: float = 4.0,
+                       ripple_width: float = 1.1,
                        ripple_wavelength: float = 18.0,
                        ripple_rings: int = 3,
                        ripple_decay: float = 0.55,
                        ripple_lifetime: float = 1.6,
                        ripple_amp_reach: bool = True,
+                       ripple_profile: str = 'line',
+                       ripple_wash: float = 0.3,
                        bpm: float = 120.0,
                        speed: float = 2.0,
                        timing: str = 'quantised',
@@ -360,14 +383,19 @@ def render_blink_video(rec, result, output_path: str, *,
                              width=ripple_width, wavelength=ripple_wavelength,
                              n_rings=ripple_rings, decay=ripple_decay,
                              lifetime=ripple_lifetime,
-                             amp_scales_reach=ripple_amp_reach)
+                             amp_scales_reach=ripple_amp_reach,
+                             profile=ripple_profile)
         ripple_colours = {}
+        wash = float(np.clip(ripple_wash, 0.0, 1.0))
         for c in playing:
-            ripple_colours[c.index] = np.array(
-                colours.cell_colour(c, plo, phi), dtype=np.float32) / 255.0
+            col = np.array(colours.cell_colour(c, plo, phi),
+                           dtype=np.float32) / 255.0
+            # blend toward white: the hue survives, the intensity does not
+            ripple_colours[c.index] = col * (1.0 - wash) + wash
         n_wave = field.load(stamps)
-        log(f'ripples: {n_wave} wavefronts, '
-            f'{ripple_speed:g} px/s, {ripple_rings} ring(s), '
+        log(f'ripples: {n_wave} wavefronts, {ripple_speed:g} px/s, '
+            f'{ripple_rings} ring(s), {ripple_profile} stroke '
+            f'{ripple_width:g}px, wash {wash:.2f}, '
             f'reach {field.r_max:.0f}px')
 
     # ── write ──

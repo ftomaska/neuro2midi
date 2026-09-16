@@ -132,9 +132,16 @@ clearly distinct parts; `correlation` groups cells that fire together instead,
 and `space` splits by position in the field of view. A melodic cell that does
 not make an ensemble simply does not play.
 
-So a session arrives in Ableton as roughly six tracks — drums, three chords,
-two melodies — rather than one per cell. Both counts are controls, and
-`max cells per ensemble` thins the members of each.
+Runner-up voices are not thrown away. The next-best correlated groups and the
+leftover melodic cells ride along as **alternate tracks** — `Chord alt 1`,
+`Melody alt 2` — so you can audition them in Ableton and delete the ones you
+don't want, rather than re-running the analysis to get them back. Two of each
+by default; set the alternates to 0 for primaries only.
+
+So a session arrives in Ableton as roughly six primary tracks — drums, three
+chords, two melodies — plus a handful of spares, rather than one per cell.
+All the counts are controls, and `max cells per ensemble` thins the members
+of each.
 
 Every one of these numbers is a control in the GUI. Nothing here is baked in.
 
@@ -192,7 +199,14 @@ waves that travel further, each in its part's colour, so overlapping cells
 interfere the way real ripples do. **`blink`** is the roi-blink-overlay look —
 the ROI itself glowing. **`both`** draws the glow inside the expanding rings.
 
-Wave speed, ring spacing, ring count, thickness, fade and reach are all
+Rings are drawn as **hairline vector strokes** by default — a triangular
+anti-aliased kernel about a pixel wide, crisp at the crest and gone within a
+pixel or two (`gaussian` gives the older soft glow instead). Their colour is
+washed toward white by 0.3, which keeps the hue readable while leaving the
+strokes pale; past about 0.5 the hue disappears entirely and everything turns
+white, so the slider is worth nudging rather than pushing.
+
+Wave speed, ring spacing, ring count, thickness, fade, wash and reach are all
 controls. Internally each cell's neighbourhood is stored once in distance
 order, so a frame only touches the thin annulus a wavefront actually occupies
 rather than its whole bounding box — about four times faster than the obvious
@@ -292,7 +306,7 @@ are thresholded from dF/F.
 ## Tests
 
 ```bash
-python tests/test_pipeline.py                    # 114 checks
+python tests/test_pipeline.py                    # 127 checks
 xvfb-run -a python tests/test_gui.py             # 41 checks, drives the real GUI
 ```
 

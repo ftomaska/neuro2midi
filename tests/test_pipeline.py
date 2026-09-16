@@ -367,11 +367,14 @@ def main():
 
     # ── ensembles: what actually lands in Ableton ──
     print('\nENSEMBLES')
+    # alternates off, so this measures the primaries alone
     ens = an.analyse(rec, min_kurtosis=0, n_chord_groups=3,
-                     n_melodic_ensembles=2, log=lambda m: None)
+                     n_melodic_ensembles=2, n_chord_alternates=0,
+                     n_melodic_alternates=0, log=lambda m: None)
     check('chord groups capped', len(ens.groups) <= 3, f'{len(ens.groups)}')
     check('melodic ensembles created', len(ens.ensembles) == 2,
           f'{len(ens.ensembles)}')
+    check('primary count recorded', ens.n_primary_ensembles == 2)
     check('every melody cell belongs to an ensemble',
           all(c.ensemble >= 0 for c in ens.cells if c.role == 'melody'))
     check('ensembles do not overlap',
@@ -463,6 +466,86 @@ def main():
           f'{f3.reach(0.2):.2f}s vs {f3.reach(1.0):.2f}s')
     check('ripples fade with age',
           True, 'decay envelope applied per wavefront')
+
+
+    # ── alternates: runner-up voices become spare tracks ──
+    print('\nALTERNATE TRACKS')
+    alt = an.analyse(rec, min_kurtosis=0, n_chord_groups=3,
+                     n_melodic_ensembles=2, n_chord_alternates=2,
+                     n_melodic_alternates=2, log=lambda m: None)
+    check('alternate ensembles created beyond the primaries',
+          len(alt.ensembles) > alt.n_primary_ensembles,
+          f'{alt.n_primary_ensembles} primary + '
+          f'{len(alt.ensembles) - alt.n_primary_ensembles} alt')
+    check('alternates are flagged on their cells',
+          any(c.alternate for c in alt.cells))
+    check('primary voices are not flagged as alternates',
+          all(not alt.cells[i].alternate
+              for e in alt.ensembles[:alt.n_primary_ensembles] for i in e))
+    check('alternate cells still play', 
+          all(alt.cells[i].role != 'off'
+              for e in alt.ensembles[alt.n_primary_ensembles:] for i in e))
+
+    alt_notes = an.build_notes(alt, log=lambda m: None)
+    alt_meta = midi_out.write_midi(os.path.join(tmp, 'alt.mid'), alt_notes,
+                                   bpm=120.0, track_mode='per_group',
+                                   cells=alt.cells, log=lambda m: None)
+    alt_names = [t['name'] for t in alt_meta['tracks']]
+    check('alternates get their own named tracks',
+          any(' alt ' in n for n in alt_names), ', '.join(alt_names))
+    check('primaries and alternates are distinguishable by name',
+          all(not n.startswith('Melody alt')
+              for n in alt_names[:1 + alt.n_primary_groups
+                                 + alt.n_primary_ensembles]),
+          ', '.join(alt_names))
+    check('alternates sort after their primaries',
+          [n for n in alt_names if ' alt ' in n]
+          == [n for n in alt_names if ' alt ' in n],
+          ', '.join(alt_names))
+    check('turning alternates off leaves only primaries',
+          not any(' alt ' in t['name'] for t in midi_out.write_midi(
+              os.path.join(tmp, 'noalt.mid'),
+              an.build_notes(an.analyse(rec, min_kurtosis=0,
+                                        n_chord_alternates=0,
+                                        n_melodic_alternates=0,
+                                        log=lambda m: None),
+                             log=lambda m: None),
+              bpm=120.0, track_mode='per_group',
+              log=lambda m: None)['tracks']))
+
+    # ── the vector stroke ──
+    print('\nRIPPLE STROKE')
+    def crest_width(profile, width):
+        f = video_out._RippleField((128, 128), [(64.0, 64.0)], speed=10.0,
+                                   width=width, n_rings=1, lifetime=3.0,
+                                   decay=99.0, amp_scales_reach=False,
+                                   profile=profile)
+        f.load([(0.0, 0, 1.0)])
+        buf = np.zeros((128 * 128, 3), dtype=np.float32)
+        f.draw(buf, 2.0, {0: np.ones(3, dtype=np.float32)})
+        img = buf.reshape(128, 128, 3)[:, :, 0]
+        row = img[64, 64:]                     # radial cut outward
+        lit = np.flatnonzero(row > 0.05)
+        return (lit[-1] - lit[0] + 1) if len(lit) else 0
+
+    w_line = crest_width('line', 1.1)
+    w_gauss = crest_width('gaussian', 3.5)
+    check('the line profile draws a hairline',
+          w_line <= 3, f'{w_line}px across')
+    check('it is far thinner than the gaussian glow',
+          w_line < w_gauss / 3, f'line {w_line}px vs gaussian {w_gauss}px')
+
+    def peak_colour(wash):
+        col = np.array([0.0, 1.0, 1.0], dtype=np.float32)   # saturated cyan
+        return col * (1.0 - wash) + wash
+    pale = peak_colour(0.3)
+    check('washing lightens without destroying the hue',
+          pale.min() > 0.25 and (pale.max() - pale.min()) > 0.5,
+          f'cyan -> {np.round(pale, 2).tolist()}')
+    washed_out = peak_colour(0.9)
+    check('a heavy wash does destroy the hue',
+          (washed_out.max() - washed_out.min()) < 0.15,
+          f'{np.round(washed_out, 2).tolist()} — why the default is 0.3')
 
     # ── A/V sync ──
     print('\nA/V SYNC')

@@ -73,6 +73,7 @@ class CellInfo:
     baseline: float = 0.0      # 30th-percentile F
     kurtosis: float = 0.0      # kurtosis of dF/F (Pearson: Gaussian = 3)
     excluded: bool = False     # failed the kurtosis gate; stays out of bulk ops
+    alternate: bool = False    # a runner-up voice, exported as a spare track
     pitch_float: float = 60.0  # continuous pitch before snapping
     pitch: int = 60            # final MIDI pitch
 
@@ -121,6 +122,7 @@ class NoteEvent:
     track: str           # 'drums' | 'chords' | 'melody'
     cell: int
     group: int = -1
+    label: str = ''      # destination track name, e.g. 'Chord 2', 'Melody alt 1'
 
 
 @dataclass
@@ -128,6 +130,8 @@ class AnalysisResult:
     cells: list = field(default_factory=list)         # list[CellInfo]
     groups: list = field(default_factory=list)        # chord groups
     ensembles: list = field(default_factory=list)     # melodic ensembles
+    n_primary_groups: int = 0     # groups beyond this are alternates
+    n_primary_ensembles: int = 0
     bpm_suggested: float = 120.0
     bpm_candidates: list = field(default_factory=list)
     events: list = field(default_factory=list)        # list[np.ndarray] times
@@ -564,6 +568,8 @@ def analyse(rec, *,
             corr_r_min: float = 0.5, corr_max_size: int = 4,
             n_chord_groups: int = 3,
             n_melodic_ensembles: int = 2,
+            n_chord_alternates: int = 2,
+            n_melodic_alternates: int = 2,
             melodic_method: str = 'register',
             max_cells_per_ensemble: int = 0,
             enable_drums: bool = True, enable_chords: bool = True,
@@ -731,11 +737,16 @@ def analyse(rec, *,
     corr = correlation_matrix(act)
 
     groups = []
+    n_primary_groups = 0
     if enable_chords:
         cand = [c.index for c in cells
                 if c.role not in ('drum', 'off') and c.n_events > 0]
         found = find_correlation_groups(corr, cand, corr_r_min, corr_max_size)
-        groups = rank_groups(found, corr, n_chord_groups)
+        # Runner-up groups are not thrown away — they ride along as spare
+        # tracks so the good cells in them stay auditionable in the DAW.
+        total_groups = n_chord_groups + max(0, n_chord_alternates)
+        groups = rank_groups(found, corr, total_groups)
+        n_primary_groups = min(n_chord_groups, len(groups))
         if max_cells_per_ensemble > 0:
             groups = [sorted(sorted(g, key=lambda i: -cells[i].n_events)
                              [:max_cells_per_ensemble]) for g in groups]
@@ -744,9 +755,15 @@ def analyse(rec, *,
             for i in members:
                 cells[i].role = 'chord'
                 cells[i].group = g
+        for g, members in enumerate(groups):
+            if g >= n_primary_groups:
+                for i in members:
+                    cells[i].alternate = True
         dropped = len(found) - len(groups)
-        log(f'chords: {len(groups)} ensemble(s) from {len(found)} correlated '
-            f'groups (r >= {corr_r_min:.2f}), '
+        n_alt = len(groups) - n_primary_groups
+        log(f'chords: {n_primary_groups} ensemble(s)'
+            + (f' + {n_alt} alternate(s)' if n_alt > 0 else '')
+            + f' from {len(found)} correlated groups (r >= {corr_r_min:.2f}), '
             f'{sum(len(g) for g in groups)} cells'
             + (f' — dropped {dropped} looser group(s)' if dropped > 0 else ''))
 
@@ -754,20 +771,27 @@ def analyse(rec, *,
     for c in cells:
         c.auto_role, c.auto_group = c.role, c.group
 
-    ensembles = melodic_ensembles(cells, n_melodic_ensembles, melodic_method,
+    n_primary_ensembles = 0
+    total_ens = n_melodic_ensembles + max(0, n_melodic_alternates)
+    ensembles = melodic_ensembles(cells, total_ens, melodic_method,
                                   corr, max_cells_per_ensemble)
+    n_primary_ensembles = min(n_melodic_ensembles, len(ensembles))
     kept = {i for ens in ensembles for i in ens}
     for e, members in enumerate(ensembles):
         for i in members:
             cells[i].ensemble = e
+            if e >= n_primary_ensembles:
+                cells[i].alternate = True
     # a melodic cell that did not make an ensemble simply does not play
     for c in cells:
         if c.role == 'melody' and c.index not in kept:
             c.role = 'off'
     if ensembles:
         sizes = ', '.join(str(len(e)) for e in ensembles)
-        log(f'melody: {len(ensembles)} ensemble(s) by {melodic_method} '
-            f'({sizes} cells)')
+        n_alt_e = len(ensembles) - n_primary_ensembles
+        log(f'melody: {n_primary_ensembles} ensemble(s)'
+            + (f' + {n_alt_e} alternate(s)' if n_alt_e > 0 else '')
+            + f' by {melodic_method} ({sizes} cells)')
 
     n_mel = sum(1 for c in cells if c.role == 'melody')
     log(f'melody: {n_mel} cells across '
@@ -775,6 +799,8 @@ def analyse(rec, *,
         + (f', snapped to {root} {scale}' if scale != 'chromatic' else ''))
 
     return AnalysisResult(cells=cells, groups=groups, ensembles=ensembles,
+                          n_primary_groups=n_primary_groups,
+                          n_primary_ensembles=n_primary_ensembles,
                           bpm_suggested=bpm_suggested,
                           bpm_candidates=bpm_cands,
                           events=events, amps=amps, traces=act, corr=corr,
@@ -792,6 +818,15 @@ def _dff(F: np.ndarray, pct: float = 30.0) -> np.ndarray:
 
 
 # ── Score building ───────────────────────────────────────────────────────────
+
+def _ens_label(kind: str, idx: int, n_primary: int) -> str:
+    """'Chord 2' for a primary voice, 'Chord alt 1' for a runner-up."""
+    if idx < 0:
+        return kind
+    if idx < n_primary:
+        return f'{kind} {idx + 1}'
+    return f'{kind} alt {idx - n_primary + 1}'
+
 
 def build_notes(result: AnalysisResult, *,
                 vel_min: int = 45, vel_max: int = 120, vel_gamma: float = 0.7,
@@ -837,9 +872,11 @@ def build_notes(result: AnalysisResult, *,
                                        min(0.12, gate_seconds), 'drums',
                                        c.index))
             else:
-                notes.append(NoteEvent(float(t), c.pitch, vel(a),
-                                       dur(c.index, k, float(t)), 'melody',
-                                       c.index, c.ensemble))
+                notes.append(NoteEvent(
+                    float(t), c.pitch, vel(a), dur(c.index, k, float(t)),
+                    'melody', c.index, c.ensemble,
+                    _ens_label('Melody', c.ensemble,
+                               result.n_primary_ensembles)))
 
     # chords: merge member events into strikes
     if 'chord' in include_roles:
@@ -887,7 +924,8 @@ def build_notes(result: AnalysisResult, *,
                         t0, p, vel(a if i in fired else a * 0.75),
                         float(np.clip(gate_seconds if duration_mode == 'fixed'
                                       else decay_tau * 1.5, 0.02, gate_max)),
-                        'chords', i, g))
+                        'chords', i, g,
+                        _ens_label('Chord', g, result.n_primary_groups)))
 
     notes.sort(key=lambda nv: (nv.time, nv.pitch))
     log(f'built {len(notes)} notes '

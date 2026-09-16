@@ -231,6 +231,17 @@ class App(tk.Tk):
         self.p_nchord.pack(**pad)
         self.p_nmel = ParamRow(f, 'melodic ensembles', '2', width=8)
         self.p_nmel.pack(**pad)
+        arow = tk.Frame(f, bg=PANEL_BG)
+        arow.pack(**pad)
+        self.p_naltc = ParamRow(arow, 'alt chords', '2', width=5)
+        self.p_naltc.pack(side='left', expand=True, fill='x')
+        self.p_naltm = ParamRow(arow, 'alt melodies', '2', width=5)
+        self.p_naltm.pack(side='left', expand=True, fill='x', padx=(8, 0))
+        tk.Label(f, text='Runner-up cells ride along as spare tracks '
+                         '("Chord alt 1"), so you can audition them in Ableton '
+                         'instead of losing them. 0 for none.',
+                 bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
+                 justify='left', wraplength=326).pack(**pad)
         erow = tk.Frame(f, bg=PANEL_BG)
         erow.pack(**pad)
         tk.Label(erow, text='split melody by', bg=PANEL_BG, fg=TEXT,
@@ -367,8 +378,18 @@ class App(tk.Tk):
         rrow2.pack(**pad)
         self.p_rrings = ParamRow(rrow2, 'rings', '3', width=5)
         self.p_rrings.pack(side='left', expand=True, fill='x')
-        self.p_rwidth = ParamRow(rrow2, 'thickness', '3.5', width=5)
+        self.p_rwidth = ParamRow(rrow2, 'thickness', '1.1', width=5)
         self.p_rwidth.pack(side='left', expand=True, fill='x', padx=(8, 0))
+        rrow4 = tk.Frame(f, bg=PANEL_BG)
+        rrow4.pack(**pad)
+        tk.Label(rrow4, text='stroke', bg=PANEL_BG, fg=TEXT,
+                 font=LBL_FONT).pack(side='left')
+        self.v_rprofile = tk.StringVar(value='line')
+        ttk.Combobox(rrow4, textvariable=self.v_rprofile, width=12,
+                     state='readonly',
+                     values=['line', 'gaussian']).pack(side='right')
+        self.s_rwash = SliderRow(f, 'colour wash (toward white)', 0.0, 0.9, 0.3)
+        self.s_rwash.pack(**pad)
         rrow3 = tk.Frame(f, bg=PANEL_BG)
         rrow3.pack(**pad)
         self.p_rdecay = ParamRow(rrow3, 'fade (s)', '0.6', width=5)
@@ -606,13 +627,17 @@ class App(tk.Tk):
             chord_size=self.p_chordmax.get_int(4) or 4,
             n_chord_groups=self.p_nchord.get_int(3) or 0,
             n_melodic_ensembles=self.p_nmel.get_int(2) or 0,
+            n_chord_alternates=self.p_naltc.get_int(2) or 0,
+            n_melodic_alternates=self.p_naltm.get_int(2) or 0,
             melodic_method=self.v_melmethod.get(),
             max_cells_per_ensemble=self.p_maxens.get_int(0) or 0,
             style=self.v_style.get(),
             rspeed=self.p_rspeed.get_float(95.0) or 95.0,
             rwave=self.p_rwave.get_float(20.0) or 20.0,
             rrings=self.p_rrings.get_int(3) or 3,
-            rwidth=self.p_rwidth.get_float(3.5) or 3.5,
+            rwidth=self.p_rwidth.get_float(1.1) or 1.1,
+            rprofile=self.v_rprofile.get(),
+            rwash=self.s_rwash.get(),
             rdecay=self.p_rdecay.get_float(0.6) or 0.6,
             rlife=self.p_rlife.get_float(1.6) or 1.6,
             drums=self.v_drums.get(), chords=self.v_chords.get(),
@@ -855,6 +880,8 @@ class App(tk.Tk):
             corr_r_min=opts['corr'], corr_max_size=opts['chord_size'],
             n_chord_groups=opts['n_chord_groups'],
             n_melodic_ensembles=opts['n_melodic_ensembles'],
+            n_chord_alternates=opts['n_chord_alternates'],
+            n_melodic_alternates=opts['n_melodic_alternates'],
             melodic_method=opts['melodic_method'],
             max_cells_per_ensemble=opts['max_cells_per_ensemble'],
             enable_drums=opts['drums'], enable_chords=opts['chords'],
@@ -1146,6 +1173,7 @@ class App(tk.Tk):
                 ripple_speed=opts['rspeed'], ripple_wavelength=opts['rwave'],
                 ripple_rings=opts['rrings'], ripple_width=opts['rwidth'],
                 ripple_decay=opts['rdecay'], ripple_lifetime=opts['rlife'],
+                ripple_profile=opts['rprofile'], ripple_wash=opts['rwash'],
                 bpm=opts['bpm'], speed=opts['speed'],
                 timing=opts['timing'], grid=opts['grid'],
                 strength=opts['strength'], swing=opts['swing'],
