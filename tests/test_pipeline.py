@@ -206,11 +206,12 @@ def main():
     check('no drum is an excluded cell',
           all(not c.excluded for c in gated.cells if c.role == 'drum'))
 
-    open_gate = an.analyse(rec, min_kurtosis=0.0, log=lambda m: None)
+    open_gate = an.analyse(rec, min_kurtosis=0.0, max_event_rate=0,
+                           log=lambda m: None)
     check('threshold 0 keeps everything',
           not any(c.excluded for c in open_gate.cells))
     check('the threshold is tunable, not baked in',
-          sum(1 for c in an.analyse(rec, min_kurtosis=3.0,
+          sum(1 for c in an.analyse(rec, min_kurtosis=3.0, max_event_rate=0,
                                     log=lambda m: None).cells
               if not c.excluded)
           > sum(1 for c in gated.cells if not c.excluded))
@@ -705,6 +706,80 @@ def main():
               out_dur and abs(out_dur - v_clip) < 0.6,
               f'{out_dur:.1f}s out, clip was {v_clip:.1f}s')
         check('the synced clip still carries audio', _has_audio(synced, ffmpeg))
+
+
+    # ── continuously-firing cells are artefacts, not music ──
+    print('\nARTEFACT REJECTION')
+    hot = an.analyse(rec, min_kurtosis=0, max_event_rate=1.0,
+                     log=lambda m: None)
+    rates = {c.index: c.rate for c in hot.cells}
+    flagged = {c.index for c in hot.cells if c.continuous}
+    check('fast-firing cells are flagged',
+          all(rates[i] > 1.0 for i in flagged),
+          f'{len(flagged)} flagged, rates '
+          f'{sorted(round(rates[i], 2) for i in flagged)}')
+    check('slower cells are untouched',
+          all(not hot.cells[i].continuous
+              for i, r in rates.items() if r <= 1.0))
+    # the default ceiling is the fastest a real calcium transient can repeat
+    import inspect as _i
+    check('the default ceiling allows genuinely fast cells',
+          _i.signature(an.analyse).parameters['max_event_rate'].default == 2.0,
+          '2.0 events/s — a ~0.5s transient back to back')
+    check('flagged cells are silenced',
+          all(c.role == 'off' for c in hot.cells if c.continuous))
+    hot_notes = an.build_notes(hot, log=lambda m: None)
+    check('they produce no notes',
+          not (flagged & {n.cell for n in hot_notes}))
+    check('no flagged cell becomes a drum',
+          all(not c.continuous for c in hot.cells if c.role == 'drum'))
+
+    off = an.analyse(rec, min_kurtosis=0, max_event_rate=0, log=lambda m: None)
+    check('the ceiling can be disabled',
+          not any(c.continuous for c in off.cells))
+    check('disabling it lets more cells play',
+          sum(1 for c in off.cells if c.role != 'off')
+          >= sum(1 for c in hot.cells if c.role != 'off'))
+
+    # a drum must be active, not just regular
+    lazy = an.analyse(rec, min_kurtosis=0, drum_min_rate=5.0,
+                      drum_always_suggest=False, log=lambda m: None)
+    check('an implausible activity floor leaves no drums',
+          sum(1 for c in lazy.cells if c.role == 'drum') == 0,
+          'min 5 events/s is beyond any cell here')
+    normal = an.analyse(rec, min_kurtosis=0, drum_min_rate=0.04,
+                        log=lambda m: None)
+    check('drums must clear the activity floor',
+          all(c.rate >= 0.04 for c in normal.cells if c.role == 'drum'),
+          ', '.join(f'{c.rate:.2f}/s' for c in normal.cells
+                    if c.role == 'drum'))
+
+    # ── render speed levers ──
+    print('\nRENDER SPEED')
+    import time as _time
+    def timed(**kw):
+        t = _time.time()
+        m = video_out.render_blink_video(
+            rec, off, os.path.join(tmp, 'speed.mp4'), notes=ens_notes,
+            source='notes', bpm=120.0, speed=2.0, limit_minutes=0.3,
+            tail_seconds=0.0, log=lambda m: None, **kw)
+        return _time.time() - t, m
+
+    t_full, m_full = timed()
+    t_fast, m_fast = timed(render_scale=0.5, frame_step=2,
+                           encoder_preset='ultrafast')
+    check('reduced scale and frame step render faster',
+          t_fast < t_full * 0.7,
+          f'{t_full:.2f}s -> {t_fast:.2f}s ({t_full / max(t_fast, 1e-9):.1f}x)')
+    check('duration is preserved regardless',
+          abs(m_fast['duration_seconds'] - m_full['duration_seconds']) < 0.2,
+          f"{m_full['duration_seconds']:.1f}s vs "
+          f"{m_fast['duration_seconds']:.1f}s")
+    check('frame step halves the frames written',
+          m_fast['frames_written'] == m_full['frames_written'] // 2,
+          f"{m_full['frames_written']} -> {m_fast['frames_written']}")
+    check('scale is recorded in the metadata',
+          m_fast['render_scale'] == 0.5 and m_full['render_scale'] == 1.0)
 
     # ── CLI ──
     print('\nCLI')

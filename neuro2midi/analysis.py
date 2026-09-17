@@ -74,6 +74,7 @@ class CellInfo:
     kurtosis: float = 0.0      # kurtosis of dF/F (Pearson: Gaussian = 3)
     excluded: bool = False     # failed the kurtosis gate; stays out of bulk ops
     alternate: bool = False    # a runner-up voice, exported as a spare track
+    continuous: bool = False   # fires too fast to be real transients
     pitch_float: float = 60.0  # continuous pitch before snapping
     pitch: int = 60            # final MIDI pitch
 
@@ -558,6 +559,8 @@ def analyse(rec, *,
             spks_threshold: float = 0.15,
             min_kurtosis: float = 10.0,
             kurtosis_excess: bool = False,
+            max_event_rate: float = 2.0,
+            drum_min_rate: float = 0.04,
             drum_method: str = 'spectral',       # 'spectral' | 'interval'
             drum_min_periodicity: float = 0.55,
             drum_min_prominence: float = 3.0,
@@ -665,13 +668,41 @@ def analyse(rec, *,
             log(f'  nothing passed — try a threshold near {qs[1]:.0f} '
                 f'to keep the better half, or 0 to keep everything')
 
+    # ── reject cells that never stop firing ──
+    # A calcium transient has a decay of the order of a second, so a cell
+    # cannot genuinely produce events several times a second — that rate means
+    # the detector is triggering on noise, and after quantisation such a cell
+    # lands on EVERY grid step, which is the mush that swamps a mix.
+    if max_event_rate and max_event_rate > 0:
+        hot = [c for c in cells if c.rate > max_event_rate]
+        for c in hot:
+            c.continuous = True
+            c.excluded = True
+            c.role = 'off'
+        rates = np.array([c.rate for c in cells if c.n_events])
+        if len(rates):
+            q = np.percentile(rates, [50, 90, 99])
+            log(f'firing rate: median {q[0]:.2f}/s  p90 {q[1]:.2f}/s  '
+                f'p99 {q[2]:.2f}/s  max {rates.max():.2f}/s')
+        if hot:
+            log(f'dropped {len(hot)} continuously-firing cell(s) '
+                f'(> {max_event_rate:g} events/s) as artefacts'
+                + (f' — worst {max(c.rate for c in hot):.1f}/s' if hot else ''))
+            if len(hot) > 0.5 * max(1, sum(1 for c in cells if c.n_events)):
+                log('  more than half the cells fire that fast — the spks '
+                    'event threshold is probably too low', )
+
     # ── drums: the most convincingly periodic cells ──
     drum_idx = []
     if enable_drums:
         spectral = drum_method == 'spectral'
+        # A drum cell has to actually be ACTIVE — a handful of events over ten
+        # minutes makes no groove — while staying under the artefact ceiling.
         eligible = [c for c in cells
                     if c.n_events >= drum_min_events and c.bpm > 0
-                    and not c.excluded]
+                    and not c.excluded
+                    and c.rate >= drum_min_rate
+                    and (not max_event_rate or c.rate <= max_event_rate)]
         if spectral:
             eligible.sort(key=lambda c: -c.prominence)
             passing = [c for c in eligible

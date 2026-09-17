@@ -278,6 +278,9 @@ def render_blink_video(rec, result, output_path: str, *,
                        tail_seconds: float = 1.5,
                        limit_minutes: float = 0.0,
                        quality: int = 8,
+                       render_scale: float = 1.0,
+                       encoder_preset: str = 'veryfast',
+                       frame_step: int = 1,
                        progress_cb=None,
                        cancel_event=None,
                        log=print) -> dict:
@@ -316,6 +319,21 @@ def render_blink_video(rec, result, output_path: str, *,
     im = np.asarray(rec.mean_img, dtype=np.float32)
     lo, hi = np.percentile(im, contrast)
     base = np.clip((im - lo) / max(hi - lo, 1e-6), 0.0, 1.0) * base_dim
+
+    # Rendering at reduced resolution is the cheapest real speed-up: cost is
+    # roughly proportional to pixel count. Every spatial quantity scales with
+    # it, so the picture is the same, just smaller.
+    sc = float(np.clip(render_scale, 0.1, 1.0))
+    if sc < 0.999:
+        from PIL import Image as _Im
+        h0, w0 = base.shape
+        nh, nw = max(2, int(round(h0 * sc))), max(2, int(round(w0 * sc)))
+        base = np.asarray(_Im.fromarray(base).resize((nw, nh), _Im.BILINEAR),
+                          dtype=np.float32)
+        ripple_speed *= sc
+        ripple_wavelength *= sc
+        ripple_width = max(0.8, ripple_width * sc)
+        log(f'rendering at {sc:.2f}x scale → {nw}x{nh}')
     Ly, Lx = base.shape
     base_flat = np.repeat(base.reshape(-1, 1), 3, axis=1).astype(np.float32)
 
@@ -325,7 +343,7 @@ def render_blink_video(rec, result, output_path: str, *,
         for c in cells:
             if c.role != 'off':
                 continue
-            idx = _pixels(rec, c.index, Ly, Lx)
+            idx = _pixels(rec, c.index, Ly, Lx, sc)
             if len(idx):
                 base_flat[idx] = 0.82 * base_flat[idx] + 0.18 * off_rgb
 
@@ -376,7 +394,7 @@ def render_blink_video(rec, result, output_path: str, *,
     plo, phi = colours.melodic_pitch_range(cells)
     mask_idx, cmap, rows = [], [], []
     for c in playing:
-        idx = _pixels(rec, c.index, Ly, Lx)
+        idx = _pixels(rec, c.index, Ly, Lx, sc)
         if not len(idx):
             continue
         mask_idx.append(idx)
@@ -400,7 +418,7 @@ def render_blink_video(rec, result, output_path: str, *,
     want_blink = style in ('blink', 'both')
     field = ripple_colours = None
     if want_ripple:
-        cents = rec.centroids()
+        cents = rec.centroids() * sc
         field = _RippleField((Ly, Lx), cents, speed=ripple_speed,
                              width=ripple_width, wavelength=ripple_wavelength,
                              n_rings=ripple_rings, decay=ripple_decay,
@@ -422,15 +440,21 @@ def render_blink_video(rec, result, output_path: str, *,
             f'opacity {ripple_opacity:.2f}, reach {field.r_max:.0f}px')
 
     # ── write ──
-    fps_out = fs * speed
+    step_n = max(1, int(frame_step))
+    fps_out = fs * speed / step_n
+    if step_n > 1:
+        log(f'frame step {step_n} → {fps_out:.1f} fps out '
+            f'(same duration, fewer frames to draw)')
     writer = imageio.get_writer(output_path, fps=fps_out, quality=quality,
                                 macro_block_size=None, codec='libx264',
-                                pixelformat='yuv420p')
+                                pixelformat='yuv420p',
+                                ffmpeg_params=['-preset', str(encoder_preset)])
     log(f'{n_frames} frames @ {fps_out:.2f} fps → '
         f'{n_frames / fps_out:.1f}s of video, {len(mask_idx)} cells')
     step = max(1, n_frames // 200)
+    frames_out = 0
     try:
-        for f in range(n_frames):
+        for f in range(0, n_frames, step_n):
             if cancelled():
                 writer.close()
                 raise InterruptedError('Cancelled.')
@@ -454,6 +478,7 @@ def render_blink_video(rec, result, output_path: str, *,
 
             writer.append_data(
                 (frame.reshape(Ly, Lx, 3) * 255).clip(0, 255).astype(np.uint8))
+            frames_out += 1
         writer.close()
     except Exception:
         try:
@@ -464,12 +489,14 @@ def render_blink_video(rec, result, output_path: str, *,
 
     prog(1.0, 'Done')
     meta = {'file': os.path.basename(output_path), 'style': style,
+            'render_scale': sc, 'frame_step': step_n,
+            'frames_written': frames_out,
             'limit_minutes': float(limit_minutes) or None,
             'covers_recording_seconds': round(covered, 3),
             'is_clip': bool(limit_s > 0 and covered < rec.duration),
             'frames': n_frames,
             'fps': round(fps_out, 4), 'speed': speed,
-            'duration_seconds': round(n_frames / fps_out, 3),
+            'duration_seconds': round(frames_out / fps_out, 3),
             'cells_rendered': len(mask_idx), 'source': source,
             'blinks': len(stamps)}
     side = os.path.splitext(output_path)[0] + '.json'
@@ -485,12 +512,15 @@ def render_blink_video(rec, result, output_path: str, *,
     return meta
 
 
-def _pixels(rec, cell_index, Ly, Lx):
-    """Flat pixel indices for one cell, clipped to the image."""
+def _pixels(rec, cell_index, Ly, Lx, scale=1.0):
+    """Flat pixel indices for one cell, scaled and clipped to the image."""
     try:
         s = rec.stat[cell_index]
-        y = np.clip(np.asarray(s['ypix']).astype(int), 0, Ly - 1)
-        x = np.clip(np.asarray(s['xpix']).astype(int), 0, Lx - 1)
-        return np.ravel_multi_index((y, x), (Ly, Lx))
+        y = np.asarray(s['ypix']).astype(np.float64) * scale
+        x = np.asarray(s['xpix']).astype(np.float64) * scale
+        y = np.clip(np.rint(y).astype(int), 0, Ly - 1)
+        x = np.clip(np.rint(x).astype(int), 0, Lx - 1)
+        flat = np.ravel_multi_index((y, x), (Ly, Lx))
+        return np.unique(flat) if scale < 0.999 else flat
     except Exception:
         return np.zeros(0, dtype=np.int64)

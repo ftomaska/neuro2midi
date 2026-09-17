@@ -51,6 +51,11 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument('--excess-kurtosis', action='store_true',
                    help='use excess kurtosis (Gaussian = 0) instead, i.e. 3 '
                         'lower than the default convention')
+    g.add_argument('--max-event-rate', type=float, default=1.5,
+                   help='drop cells firing faster than this (events/s) as '
+                        'detector artefacts; 0 disables')
+    g.add_argument('--drum-min-rate', type=float, default=0.04,
+                   help='a drum cell must be at least this active (events/s)')
     g.add_argument('--drum-method', default='spectral',
                    choices=['spectral', 'interval'],
                    help='rank drum candidates by FFT peak prominence '
@@ -133,6 +138,13 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument('--brightness', type=float, default=1.0)
     g.add_argument('--hide-inactive', action='store_true')
     g.add_argument('--tail', type=float, default=1.5)
+    g.add_argument('--render-scale', type=float, default=1.0,
+                   help='render at a fraction of full resolution (0.5 is ~4x '
+                        'faster)')
+    g.add_argument('--frame-step', type=int, default=1,
+                   help='render every Nth frame; same duration, lower fps')
+    g.add_argument('--encoder-preset', default='veryfast',
+                   choices=['ultrafast', 'veryfast', 'medium', 'slow'])
     g.add_argument('--limit-minutes', type=float, default=0.0,
                    help='render only the first N minutes (0 = all)')
     g.add_argument('--limit-midi', action='store_true',
@@ -184,6 +196,8 @@ def main(argv=None) -> int:
         octaves=args.octaves, invert_pitch=args.invert,
         scale=args.scale, root=args.root, spks_threshold=args.threshold,
         min_kurtosis=args.min_kurtosis,
+        max_event_rate=args.max_event_rate,
+        drum_min_rate=args.drum_min_rate,
         kurtosis_excess=args.excess_kurtosis,
         drum_method=args.drum_method,
         drum_min_periodicity=args.periodicity,
@@ -254,7 +268,8 @@ def main(argv=None) -> int:
             tau_rise=args.tau_rise, tau_decay=args.tau_decay,
             gain=args.brightness, show_inactive=not args.hide_inactive,
             tail_seconds=args.tail, limit_minutes=args.limit_minutes,
-            log=log)
+            render_scale=args.render_scale, frame_step=args.frame_step,
+            encoder_preset=args.encoder_preset, log=log)
     return 0
 
 

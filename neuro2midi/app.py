@@ -174,6 +174,14 @@ class App(tk.Tk):
                          'everything.',
                  bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
                  justify='left', wraplength=326).pack(**pad)
+        self.p_maxrate = ParamRow(f, 'max events/s', '1.5', width=8)
+        self.p_maxrate.pack(**pad)
+        tk.Label(f, text='A calcium transient takes about a second to decay, '
+                         'so a cell firing faster than this is the detector '
+                         'triggering on noise. Those cells land on every grid '
+                         'step and swamp the mix. 0 disables the check.',
+                 bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
+                 justify='left', wraplength=326).pack(**pad)
         prow = tk.Frame(f, bg=PANEL_BG)
         prow.pack(**pad)
         self.p_plo = ParamRow(prow, 'pitch pct lo', '10', width=5)
@@ -227,6 +235,8 @@ class App(tk.Tk):
         self.v_alwayssuggest = tk.BooleanVar(value=True)
         self._check(f, 'always suggest the top cells if none pass',
                     self.v_alwayssuggest).pack(**pad)
+        self.p_drumrate = ParamRow(f, 'min drum events/s', '0.04', width=8)
+        self.p_drumrate.pack(**pad)
         self.p_maxdrum = ParamRow(f, 'max drum cells', '6', width=8)
         self.p_maxdrum.pack(**pad)
         brow = tk.Frame(f, bg=PANEL_BG)
@@ -436,6 +446,26 @@ class App(tk.Tk):
                     self.v_showoff).pack(**pad)
         self.p_tail = ParamRow(f, 'tail (s)', '1.5', width=8)
         self.p_tail.pack(**pad)
+        srow2 = tk.Frame(f, bg=PANEL_BG)
+        srow2.pack(**pad)
+        self.p_rscale = ParamRow(srow2, 'render scale', '1.0', width=5)
+        self.p_rscale.pack(side='left', expand=True, fill='x')
+        self.p_fstep = ParamRow(srow2, 'frame step', '1', width=5)
+        self.p_fstep.pack(side='left', expand=True, fill='x', padx=(8, 0))
+        prow3 = tk.Frame(f, bg=PANEL_BG)
+        prow3.pack(**pad)
+        tk.Label(prow3, text='encoder', bg=PANEL_BG, fg=TEXT,
+                 font=LBL_FONT).pack(side='left')
+        self.v_preset = tk.StringVar(value='veryfast')
+        ttk.Combobox(prow3, textvariable=self.v_preset, width=12,
+                     state='readonly',
+                     values=['ultrafast', 'veryfast', 'medium',
+                             'slow']).pack(side='right')
+        tk.Label(f, text='Cost scales with pixels and frames. Scale 0.5 with '
+                         'frame step 2 renders roughly 4x faster at the same '
+                         'duration — good for auditioning, then go back to 1.0.',
+                 bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
+                 justify='left', wraplength=326).pack(**pad)
         self.p_limit = ParamRow(f, 'preview limit (min)', '0', width=8)
         self.p_limit.pack(**pad)
         self.v_limitmidi = tk.BooleanVar(value=False)
@@ -658,6 +688,8 @@ class App(tk.Tk):
             scale=self.v_scale.get(), root=self.v_root.get(),
             threshold=self.s_thresh.get(),
             min_kurtosis=self.s_kurt.get(),
+            max_rate=self.p_maxrate.get_float(1.5),
+            drum_min_rate=self.p_drumrate.get_float(0.04) or 0.0,
             periodicity=self.s_period.get(),
             drum_method=self.v_drummethod.get(),
             prominence=self.s_prom.get(),
@@ -711,6 +743,9 @@ class App(tk.Tk):
             show_inactive=self.v_showoff.get(),
             tail=self.p_tail.get_float(1.5) or 0.0,
             limit_min=self.p_limit.get_float(0.0) or 0.0,
+            rscale=self.p_rscale.get_float(1.0) or 1.0,
+            fstep=self.p_fstep.get_int(1) or 1,
+            preset=self.v_preset.get(),
             limit_midi=self.v_limitmidi.get(),
         )
 
@@ -860,7 +895,8 @@ class App(tk.Tk):
             f'note      {c.label}',
             f'baseline  {c.baseline:,.1f}',
             f'kurtosis  {c.kurtosis:.1f}'
-            + ('  (below cut)' if c.excluded else ''),
+            + ('  (below cut)' if c.excluded and not c.continuous else '')
+            + ('  (always firing)' if c.continuous else ''),
             f'events    {c.n_events}  ({c.rate:.2f}/s)',
             f'period    {c.period:.2f}s → {c.bpm:.1f} BPM',
             f'fft peak  {c.peak_freq:.3f} Hz',
@@ -919,6 +955,9 @@ class App(tk.Tk):
             scale=opts['scale'], root=opts['root'],
             spks_threshold=opts['threshold'],
             min_kurtosis=opts['min_kurtosis'],
+            max_event_rate=(opts['max_rate']
+                            if opts['max_rate'] is not None else 1.5),
+            drum_min_rate=opts['drum_min_rate'],
             drum_method=opts['drum_method'],
             drum_min_periodicity=opts['periodicity'],
             drum_min_prominence=opts['prominence'],
@@ -1030,8 +1069,11 @@ class App(tk.Tk):
         summary = [f'{counts["drum"]:>3} drum   {counts["chord"]:>3} chord',
                    f'{counts["melody"]:>3} melody {counts["off"]:>3} off',
                    f'{len(live_groups)} chord group(s)']
+        n_cont = sum(1 for c in res.cells if c.continuous)
         if n_excl:
             summary.append(f'{n_excl} below kurtosis cut')
+        if n_cont:
+            summary.append(f'{n_cont} dropped: always firing')
         for c in sorted((c for c in res.cells if c.role == 'drum'),
                         key=lambda c: -c.period):
             summary.append(f'  {c.drum_name:<10}{c.bpm:6.1f} BPM '
@@ -1274,6 +1316,8 @@ class App(tk.Tk):
                 tau_rise=opts['tau_rise'], tau_decay=opts['tau_decay'],
                 gain=opts['vgain'], show_inactive=opts['show_inactive'],
                 tail_seconds=opts['tail'], limit_minutes=limit_minutes,
+                render_scale=opts['rscale'], frame_step=opts['fstep'],
+                encoder_preset=opts['preset'],
                 progress_cb=self._progress,
                 log=lambda m: self._log('  ' + m))
 

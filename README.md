@@ -64,6 +64,27 @@ drum — scores low and can be gated out. If your drum candidates vanish when
 you raise the threshold, that is why. Reassign by hand, or run the analysis
 with the gate open and then raise it.
 
+## Continuously-firing cells
+
+A calcium transient takes the better part of a second to decay, so a cell
+cannot genuinely produce events several times a second. When one appears to,
+the event detector is triggering on noise — and after quantisation such a cell
+lands on **every single grid step**, which is the wall of notes that swamps a
+mix. In one real export, four melodic tracks were firing at 7–24 notes per
+second with a median gap of exactly one sixteenth.
+
+Cells above **max events/s** (default 2.0 — about as fast as a real transient
+can repeat back to back) are dropped as artefacts before roles are assigned.
+Set it to 0 to disable the check. Every run logs the rate distribution
+(median, p90, p99, max) so the ceiling can be set from your own data, and if
+more than half the cells trip it the log says plainly that the spks event
+threshold is probably too low.
+
+Drums have a floor as well as a ceiling: **min drum events/s** (0.04) keeps a
+cell that fires four times in ten minutes from being handed the kick. A drum
+should be *active* and repetitive — which is exactly what a cell hitting the
+same note over and over looks like — without being one of the runaway cells.
+
 ## How cells become music
 
 ### Drums — cells with a rhythm
@@ -267,6 +288,20 @@ Tick **apply the limit to the MIDI export too** if you would rather keep the
 Ableton project short as well; leave it off to keep the full arrangement and
 let the mux do the clipping.
 
+### Rendering faster
+
+Cost scales with pixels and frames, so there are two direct levers:
+**render scale** (0.5 renders a quarter of the pixels) and **frame step**
+(2 draws every other frame and halves the output fps, keeping the same
+duration). Together they are roughly 4x faster — measured 1.72s → 0.45s on
+the test clip. The **encoder** preset trades compression for speed on top of
+that. Drop to 0.5 / 2 while auditioning a look, then go back to 1.0 / 1 for
+the final render.
+
+The biggest win is often upstream: dropping continuously-firing cells removes
+most of the wavefronts, and the ripple field is what the renderer spends its
+time on.
+
 Render, and the file is handed straight to the sync panel below.
 
 ## Syncing the bounce to video
@@ -342,8 +377,8 @@ are thresholded from dF/F.
 ## Tests
 
 ```bash
-python tests/test_pipeline.py                    # 152 checks
-xvfb-run -a python tests/test_gui.py             # 50 checks, drives the real GUI
+python tests/test_pipeline.py                    # 166 checks
+xvfb-run -a python tests/test_gui.py             # 53 checks, drives the real GUI
 ```
 
 The suite builds a synthetic recording with known structure planted in it —
