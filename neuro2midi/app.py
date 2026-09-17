@@ -321,6 +321,13 @@ class App(tk.Tk):
         self.s_swing.pack(**pad)
         self.p_speed = ParamRow(f, 'video playback speed', '2.0', width=8)
         self.p_speed.pack(**pad)
+        self.p_maxlen = ParamRow(f, 'max track length (min)', '0', width=8)
+        self.p_maxlen.pack(**pad)
+        tk.Label(f, text='Length of the RESULT — the MIDI, the bounce and the '
+                         'video all stop here. At 2x speed, 3 minutes of track '
+                         'covers 6 minutes of recording. 0 = the whole thing.',
+                 bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
+                 justify='left', wraplength=326).pack(**pad)
         tk.Label(f, text='Must match the speed-up used when you rendered the '
                          'blink-overlay video, or audio and video will drift.',
                  bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
@@ -466,15 +473,9 @@ class App(tk.Tk):
                          'duration — good for auditioning, then go back to 1.0.',
                  bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
                  justify='left', wraplength=326).pack(**pad)
-        self.p_limit = ParamRow(f, 'preview limit (min)', '0', width=8)
-        self.p_limit.pack(**pad)
-        self.v_limitmidi = tk.BooleanVar(value=False)
-        self._check(f, 'apply the limit to the MIDI export too',
-                    self.v_limitmidi).pack(**pad)
-        tk.Label(f, text='Render only the first N minutes so you are not '
-                         'waiting on the whole recording. 0 = everything. '
-                         'Both clips start at time 0, so the sync step just '
-                         'keeps the overlapping head of the bounce.',
+        tk.Label(f, text='Length is set once in section 5 (max track length) '
+                         'and applies to the MIDI and the video together, so '
+                         'they always match.',
                  bg=PANEL_BG, fg=MUTED, font=('Helvetica', 8), anchor='w',
                  justify='left', wraplength=326).pack(**pad)
         self.v_previewfirst = tk.BooleanVar(value=True)
@@ -742,11 +743,10 @@ class App(tk.Tk):
             vgain=self.s_gain.get(),
             show_inactive=self.v_showoff.get(),
             tail=self.p_tail.get_float(1.5) or 0.0,
-            limit_min=self.p_limit.get_float(0.0) or 0.0,
+            max_len_min=self.p_maxlen.get_float(0.0) or 0.0,
             rscale=self.p_rscale.get_float(1.0) or 1.0,
             fstep=self.p_fstep.get_int(1) or 1,
             preset=self.v_preset.get(),
-            limit_midi=self.v_limitmidi.get(),
         )
 
     # ── loading ──────────────────────────────────────────────────────────────
@@ -1125,8 +1125,8 @@ class App(tk.Tk):
             chord_merge=opts['merge'],
             chord_full_voicing=opts['voicing'],
             chord_spread=opts['spread'],
-            limit_seconds=(opts['limit_min'] * 60.0
-                           if opts.get('limit_midi') else 0.0),
+            limit_seconds=(opts['max_len_min'] * 60.0 * opts['speed']
+                           if opts['max_len_min'] > 0 else 0.0),
             log=lambda m: self._log('  ' + m))
         self._refresh_pianoroll()
 
@@ -1293,7 +1293,7 @@ class App(tk.Tk):
                     return
             self._log('── rendering blink video', 'info')
             self._render_once(out, notes, opts,
-                              limit_minutes=opts['limit_min'])
+                              limit_minutes=opts['max_len_min'] * opts['speed'])
             self._log(f'video ready → {out}', 'ok')
             self._ui(lambda: self.row_video.var.set(out))
             self._ui(lambda: self.row_video.set_status('ok'))

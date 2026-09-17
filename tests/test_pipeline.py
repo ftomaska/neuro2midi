@@ -781,6 +781,45 @@ def main():
     check('scale is recorded in the metadata',
           m_fast['render_scale'] == 0.5 and m_full['render_scale'] == 1.0)
 
+
+    # ── one length governs the MIDI and the video together ──
+    print('\nMAX TRACK LENGTH')
+    SPEED, MAXLEN_MIN = 2.0, 0.5          # 0.5 min of TRACK at 2x
+    rec_seconds = MAXLEN_MIN * 60.0 * SPEED
+    capped = an.build_notes(ens, limit_seconds=rec_seconds, log=lambda m: None)
+    check('the cap is expressed in output minutes, not recording minutes',
+          abs(rec_seconds - 60.0) < 1e-9,
+          f'{MAXLEN_MIN} min of track at {SPEED}x = {rec_seconds:.0f}s of recording')
+    check('notes past the cap are dropped',
+          capped and max(n.time for n in capped) < rec_seconds,
+          f'{len(capped)}/{len(ens_notes)} notes, last at '
+          f'{max(n.time for n in capped):.1f}s')
+
+    capped_meta = midi_out.write_midi(
+        os.path.join(tmp, 'capped.mid'), capped, bpm=120.0, speed=SPEED,
+        track_mode='per_group', cells=ens.cells, log=lambda m: None)
+    check('the MIDI is the requested length',
+          abs(capped_meta['length_seconds_audio'] - MAXLEN_MIN * 60.0) < 2.0,
+          f"{capped_meta['length_seconds_audio']:.1f}s, wanted "
+          f'{MAXLEN_MIN * 60.0:.0f}s')
+
+    capped_vid = video_out.render_blink_video(
+        rec, ens, os.path.join(tmp, 'capped.mp4'), notes=capped,
+        source='notes', bpm=120.0, speed=SPEED,
+        limit_minutes=MAXLEN_MIN * SPEED, tail_seconds=0.0,
+        render_scale=0.5, log=lambda m: None)
+    check('the video is the same length as the MIDI',
+          abs(capped_vid['duration_seconds']
+              - capped_meta['length_seconds_audio']) < 2.0,
+          f"video {capped_vid['duration_seconds']:.1f}s vs "
+          f"midi {capped_meta['length_seconds_audio']:.1f}s")
+    check('so no offset is needed to line them up',
+          capped_vid['covers_recording_seconds'] <= rec_seconds + 0.5,
+          f"covers {capped_vid['covers_recording_seconds']:.1f}s of recording")
+
+    uncapped = an.build_notes(ens, limit_seconds=0, log=lambda m: None)
+    check('a cap of 0 leaves everything', len(uncapped) == len(ens_notes))
+
     # ── CLI ──
     print('\nCLI')
     cli_out = os.path.join(tmp, 'cli.mid')

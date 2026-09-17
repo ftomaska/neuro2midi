@@ -51,7 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument('--excess-kurtosis', action='store_true',
                    help='use excess kurtosis (Gaussian = 0) instead, i.e. 3 '
                         'lower than the default convention')
-    g.add_argument('--max-event-rate', type=float, default=1.5,
+    g.add_argument('--max-event-rate', type=float, default=2.0,
                    help='drop cells firing faster than this (events/s) as '
                         'detector artefacts; 0 disables')
     g.add_argument('--drum-min-rate', type=float, default=0.04,
@@ -145,10 +145,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help='render every Nth frame; same duration, lower fps')
     g.add_argument('--encoder-preset', default='veryfast',
                    choices=['ultrafast', 'veryfast', 'medium', 'slow'])
-    g.add_argument('--limit-minutes', type=float, default=0.0,
-                   help='render only the first N minutes (0 = all)')
-    g.add_argument('--limit-midi', action='store_true',
-                   help='apply --limit-minutes to the MIDI export as well')
+    g.add_argument('--max-length', type=float, default=0.0,
+                   help='max length of the RESULT in minutes — caps the MIDI '
+                        'and the video together (0 = no cap). At 2x speed, 3 '
+                        'covers 6 minutes of recording.')
 
     g = p.add_argument_group('video sync')
     g.add_argument('--mux', action='store_true', help='mux audio onto video')
@@ -218,8 +218,8 @@ def main(argv=None) -> int:
     notes = an.build_notes(result, gate_seconds=args.gate,
                            chord_merge=args.merge,
                            chord_spread=not args.no_spread,
-                           limit_seconds=(args.limit_minutes * 60.0
-                                          if args.limit_midi else 0.0),
+                           limit_seconds=(args.max_length * 60.0 * args.speed
+                                          if args.max_length > 0 else 0.0),
                            log=log)
     out = args.out or os.path.join(rec.source_dir or '.', 'neuro2midi.mid')
     midi_out.write_midi(out, notes, bpm=args.bpm or result.bpm_suggested,
@@ -267,7 +267,8 @@ def main(argv=None) -> int:
             grid=args.grid, strength=args.strength, swing=args.swing,
             tau_rise=args.tau_rise, tau_decay=args.tau_decay,
             gain=args.brightness, show_inactive=not args.hide_inactive,
-            tail_seconds=args.tail, limit_minutes=args.limit_minutes,
+            tail_seconds=args.tail,
+            limit_minutes=args.max_length * args.speed,
             render_scale=args.render_scale, frame_step=args.frame_step,
             encoder_preset=args.encoder_preset, log=log)
     return 0

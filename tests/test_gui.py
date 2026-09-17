@@ -252,6 +252,30 @@ def main():
           'kurtosis exclusions cleared; artefact drops are separate')
 
 
+
+    # one length control drives both exports
+    app.p_maxlen.set('0.2')
+    app.p_speed.set('2.0')
+    app._rebuild_notes()
+    pump(app, 3)
+    capped_last = max((n.time for n in app.notes), default=0)
+    check('max track length caps the notes',
+          capped_last < 0.2 * 60 * 2.0 + 1,
+          f'last note {capped_last:.1f}s of recording '
+          f'(0.2 min track at 2x = 24s)')
+    midi_capped = os.path.join(tmp, 'capped.mid')
+    appmod.filedialog.asksaveasfilename = lambda **kw: midi_capped
+    app._export_midi()
+    pump(app, 30, lambda: os.path.isfile(midi_capped) and not app._busy)
+    check('the exported MIDI is the requested length',
+          abs(app.meta.get('length_seconds_audio', 0) - 12.0) < 2.0,
+          f"{app.meta.get('length_seconds_audio', 0):.1f}s, wanted 12s")
+    app.p_maxlen.set('0')
+    app._rebuild_notes()
+    pump(app, 3)
+    check('clearing the cap restores the full length',
+          max((n.time for n in app.notes), default=0) > capped_last)
+
     # ── live ripple preview + preview-first render ──
     check('ripple preview widget exists',
           hasattr(app, 'ripple_preview')
@@ -298,15 +322,18 @@ def main():
 
     # now accept, and the full render should follow
     appmod.messagebox.askyesno = lambda *a, **k: True
-    app.p_limit.set('0.2')
+    app.p_maxlen.set('0.1')     # 0.1 min of TRACK, both midi and video
     app.p_rscale.set('0.5')
     app.p_fstep.set('2')
     app._render_video()
     ok = pump(app, 180, lambda: not app._busy and os.path.isfile(vid))
     check('accepting runs the full render', ok and os.path.isfile(vid),
           f'{os.path.getsize(vid) if os.path.isfile(vid) else 0} bytes')
+    # the path is handed over on the main thread, which runs after the file
+    # lands — pump the loop before asserting on the widget
+    pump(app, 5, lambda: app.row_video.get() == vid)
     check('the rendered video is handed to the sync panel',
-          app.row_video.get() == vid)
+          app.row_video.get() == vid, app.row_video.get()[-40:])
 
     # ── screenshot for the record ──
     shot = os.path.join(os.path.dirname(os.path.abspath(__file__)),

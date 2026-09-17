@@ -176,6 +176,18 @@ Two modes, switchable per export:
 - **Real time** follows the recording clock exactly, so the raw temporal
   structure of the activity survives intact.
 
+### Max track length
+
+**Max track length (min)** caps the length of the *result*: the MIDI export
+and the video both stop there, so they always match and still need no offset.
+0 means the whole recording.
+
+It is deliberately expressed in output minutes rather than recording minutes,
+because that is the number you actually care about — how long the piece is. At
+2x speed, a 3-minute cap covers 6 minutes of recording. One control governs
+both exports, so there is no way to end up with a 3-minute video against a
+9-minute bounce.
+
 ### The playback-speed factor
 
 This is the one setting that matters for sync. The blink-overlay tool renders
@@ -273,8 +285,7 @@ it, and asks before committing to the full render — so a look you don't like
 costs seconds instead of minutes. The preview length is in seconds of *video*,
 so it means the same thing whatever the playback speed.
 
-**Preview limit (min)** is the separate, coarser control: it caps the full
-render to the first N minutes of the recording. 0 renders everything.
+Length itself is set once, in section 5 — see below.
 
 Both the clip and the full bounce start at recording time zero, so no offset
 is ever introduced — the clip is simply the head of the same timeline. The
@@ -377,8 +388,8 @@ are thresholded from dF/F.
 ## Tests
 
 ```bash
-python tests/test_pipeline.py                    # 166 checks
-xvfb-run -a python tests/test_gui.py             # 53 checks, drives the real GUI
+python tests/test_pipeline.py                    # 172 checks
+xvfb-run -a python tests/test_gui.py             # 56 checks, drives the real GUI
 ```
 
 The suite builds a synthetic recording with known structure planted in it —
